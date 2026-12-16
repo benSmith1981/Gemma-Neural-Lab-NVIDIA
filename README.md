@@ -73,3 +73,24 @@ Ollama provides local chat and embedding endpoints. Hugging Face Transformers lo
 ## Scientific caveats
 
 PCA and t-SNE are lossy projections; proximity in a 2D/3D projection is not proof of a concept or meaning stored at that coordinate. Attention weights alone do not explain model reasoning. Steering results should be evaluated across multiple prompts and controls, not one example.
+
+
+## Sparse Autoencoder (SAE) Feature Lab
+
+The **🧬 Sparse Autoencoder Lab** tab adds an experimental Top-K sparse autoencoder workflow for the Hugging Face checkpoint `google/gemma-3-1b-it`.
+
+### What it does
+1. Captures real token-level residual-stream vectors from a selected transformer layer.
+2. Trains an overcomplete Top-K dictionary (default: 2× hidden width) using reconstruction loss and a sparse Top-K code.
+3. Displays training loss, reconstruction MSE / explained variance, feature activity, and the tokens that most strongly activate each learned feature.
+4. Runs a baseline generation and a temporary SAE decoder-direction intervention, then displays both answers and exports experiment metadata as JSON.
+
+### Interpreting the results
+- A feature is a learned direction in the SAE dictionary, not automatically a human-readable concept or a single biological-style neuron.
+- High-activation tokens are clues for interpreting a feature, not proof of its meaning.
+- Explained variance measures reconstruction quality, not semantic correctness.
+- A changed answer shows that an intervention influenced that generation; it does not prove a feature is a clean concept or that the model has permanently changed.
+- Validate candidate features with held-out prompts, matched controls, multiple strengths (including negative strengths), and multiple training runs.
+- The first implementation uses a compact Top-K SAE for experimentation; it is not a reproduction of Anthropic's production-scale SAE training recipe.
+
+The Mac version selects MPS when available and otherwise CPU. The NVIDIA version uses CUDA when available through the existing model loader.
