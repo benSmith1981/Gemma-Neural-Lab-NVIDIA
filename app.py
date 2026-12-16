@@ -1312,9 +1312,13 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
         strength=st.slider('Feature intervention strength',-2.0,5.0,1.0,0.25,key='sae_strength')
         if st.button('▶ Compare baseline vs SAE-steered answer',key='sae_run'):
             try:
-                with st.spinner('Generating baseline and feature-intervened answers…'):
-                    baseline=generate_model_text(tok,model,data['device'],experiment_prompt,max_new_tokens=120)
-                    steered,diagnostics=sae_lab.steer_with_sae_feature(tok,model,data['device'],experiment_prompt,data['layer'],st.session_state['sae_model'],int(chosen),float(strength),120)
+                with st.spinner('Loading Gemma and generating baseline and feature-intervened answers…'):
+                    # Streamlit reruns the script on each interaction, so local
+                    # variables from the earlier SAE training click no longer exist.
+                    # Reload through the cached model loader for this experiment.
+                    tok, model, device = load_interpreter(hf_model, bool(os.getenv('HF_TOKEN')))
+                    baseline=generate_model_text(tok,model,device,experiment_prompt,max_new_tokens=120)
+                    steered,diagnostics=sae_lab.steer_with_sae_feature(tok,model,device,experiment_prompt,data['layer'],st.session_state['sae_model'],int(chosen),float(strength),120)
                 st.session_state['sae_result']={'baseline':baseline,'steered':steered,'diagnostics':diagnostics,'prompt':experiment_prompt,'feature':int(chosen),'strength':float(strength),'layer':data['layer']}
             except Exception as e: st.error(f'Feature intervention failed: {type(e).__name__}: {e}')
         if st.session_state.get('sae_result'):
