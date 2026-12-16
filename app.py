@@ -1285,7 +1285,7 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
                 sae,metrics=sae_lab.train_topk_sae(acts,expansion=int(sae_expansion),k=int(sae_k),steps=int(sae_steps))
                 features,encoded=sae_lab.feature_summary(sae,acts,labels)
                 st.session_state['sae_model']=sae
-                st.session_state['sae_data']={'activations':acts,'labels':labels,'features':features,'encoded':encoded,'metrics':metrics,'texts':texts,'layer':int(sae_layer),'device':str(device)}
+                st.session_state['sae_data']={'activations':acts,'labels':labels,'features':features,'encoded':encoded,'metrics':metrics,'texts':texts,'layer':int(sae_layer),'device':str(device),'expansion':int(sae_expansion),'k':int(sae_k),'steps':int(sae_steps),'model_id':hf_model}
             st.success('SAE training completed on real Gemma hidden-state vectors.')
         except Exception as e: st.error(f'SAE training failed: {type(e).__name__}: {e}')
     if st.session_state.get('sae_data'):
@@ -1383,7 +1383,18 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
             st.caption(f"Feature {result['feature']} · layer {result['layer']} · strength {result['strength']} · scope {result['scope']}.")
             if result.get('diagnostics'): st.json(result['diagnostics'])
             st.warning('Interpretation: a changed answer shows causal influence in this run, not a verified human-readable concept. If the feature has zero active prompt tokens, targeted steering correctly makes no change; use the activation table to choose a more suitable test prompt.')
-            st.download_button('Download SAE experiment results (JSON)',json.dumps({'metrics':metrics,'features':features,'result':result,'training_texts':data['texts']},indent=2),'sae_experiment.json','application/json',key='sae_download')
+            report = {
+                'report_version': 2,
+                'created_at_utc': datetime.now(timezone.utc).isoformat(),
+                'model': {'model_id': data.get('model_id', hf_model), 'layer': data['layer'], 'device': data['device']},
+                'sae_config': {'expansion': data.get('expansion'), 'top_k': data.get('k'), 'training_steps': data.get('steps'), 'input_width': metrics.get('d_in'), 'feature_count': metrics.get('d_sae')},
+                'training': {'texts': data['texts'], 'metrics': metrics, 'feature_summary': features},
+                'feature_search': {'example_text': st.session_state.get('sae_probe_text', ''), 'token_feature_rows': st.session_state.get('sae_probe_rows', [])},
+                'held_out_inspection': st.session_state.get('sae_prompt_inspection'),
+                'intervention': result,
+                'strength_sweep': st.session_state.get('sae_sweep_result')
+            }
+            st.download_button('Download FULL SAE experiment report (JSON)',json.dumps(report,indent=2,default=lambda value: value.item() if hasattr(value,'item') else str(value)),'sae_full_experiment_report.json','application/json',key='sae_download_full')
 
 with guide_tab:
     st.subheader('What this lab actually measures')
