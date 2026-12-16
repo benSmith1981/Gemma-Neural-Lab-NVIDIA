@@ -1324,30 +1324,65 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
         else:
             chosen=st.selectbox('Feature to intervene on',[f['feature'] for f in features],format_func=lambda fid:f"Feature {fid} · mean activation {next(f['mean_activation'] for f in features if f['feature']==fid):.4f}",key='sae_feature_fallback')
             st.info('Find features in an example sentence above to get a context-specific shortlist. Until then, this uses the most active features across the training set.')
-        st.markdown('### 3 · Test the feature experimentally')
-        experiment_prompt=st.text_area('Held-out prompt for the intervention','What should a visitor see and do during a day in San Francisco?',height=80,key='sae_test_prompt')
-        strength=st.slider('Feature intervention strength',-2.0,5.0,1.0,0.25,key='sae_strength')
+        st.markdown('### 3 · Inspect the feature in a held-out prompt')
+        experiment_prompt=st.text_area('Held-out prompt','What should a visitor see and do during a day in San Francisco?',height=80,key='sae_test_prompt')
+        if st.button('🔬 Inspect selected feature in this prompt',key='sae_inspect_prompt'):
+            try:
+                import sae_lab
+                tok,model,device=load_interpreter(hf_model,bool(os.getenv('HF_TOKEN')))
+                rows=sae_lab.inspect_feature_on_prompt(tok,model,device,experiment_prompt,data['layer'],st.session_state['sae_model'],int(chosen))
+                st.session_state['sae_prompt_inspection']={'rows':rows,'feature':int(chosen),'prompt':experiment_prompt}
+            except Exception as e: st.error(f'Prompt feature inspection failed: {type(e).__name__}: {e}')
+        inspection=st.session_state.get('sae_prompt_inspection')
+        if inspection and inspection.get('feature')==int(chosen) and inspection.get('prompt')==experiment_prompt:
+            idf=pd.DataFrame(inspection['rows'])
+            st.metric('Tokens where this feature is active',f"{int(idf['active'].sum())} / {len(idf)}")
+            st.plotly_chart(px.bar(idf,x='token',y='activation',hover_data=['position','active'],title=f"Feature {chosen} activation by input token"),use_container_width=True)
+            st.dataframe(idf[['position','token','activation','active']].rename(columns={'position':'Token position','token':'Token','activation':'Feature activation','active':'Active'}),use_container_width=True,hide_index=True)
+            st.caption('Only positive Top-K activations count as active. A zero means the feature was not selected by the SAE for that token.')
+        st.markdown('### 4 · Run a controlled intervention')
+        scope_label=st.radio('Where should the intervention apply?',['Only tokens where this feature is naturally active','Every input-prompt token'],horizontal=True,key='sae_scope_label')
+        scope='active_prompt_tokens' if scope_label.startswith('Only') else 'all_prompt_tokens'
+        strength=st.slider('Feature intervention strength',0.0,1.5,0.25,0.05,key='sae_strength')
+        st.caption('Strength is now a multiplier of the feature’s mean positive activation in this prompt. The targeted mode does nothing if the feature is inactive everywhere.')
         if st.button('▶ Compare baseline vs SAE-steered answer',key='sae_run'):
             try:
-                with st.spinner('Loading Gemma and generating baseline and feature-intervened answers…'):
-                    # Streamlit reruns the script on each interaction, so local
-                    # variables from the earlier SAE training click no longer exist.
-                    # Reload through the cached model loader for this experiment.
+                with st.spinner('Measuring activations and generating baseline and steered answers…'):
                     import sae_lab
-                    tok, model, device = load_interpreter(hf_model, bool(os.getenv('HF_TOKEN')))
+                    tok,model,device=load_interpreter(hf_model,bool(os.getenv('HF_TOKEN')))
+                    inspection_rows=sae_lab.inspect_feature_on_prompt(tok,model,device,experiment_prompt,data['layer'],st.session_state['sae_model'],int(chosen))
                     baseline=generate_model_text(tok,model,device,experiment_prompt,max_new_tokens=120)
-                    steered,diagnostics=sae_lab.steer_with_sae_feature(tok,model,device,experiment_prompt,data['layer'],st.session_state['sae_model'],int(chosen),float(strength),120)
-                st.session_state['sae_result']={'baseline':baseline,'steered':steered,'diagnostics':diagnostics,'prompt':experiment_prompt,'feature':int(chosen),'strength':float(strength),'layer':data['layer']}
+                    steered,diagnostics=sae_lab.steer_with_sae_feature(tok,model,device,experiment_prompt,data['layer'],st.session_state['sae_model'],int(chosen),float(strength),120,scope)
+                st.session_state['sae_result']={'baseline':baseline,'steered':steered,'diagnostics':diagnostics,'inspection':inspection_rows,'prompt':experiment_prompt,'feature':int(chosen),'strength':float(strength),'layer':data['layer'],'scope':scope}
             except Exception as e: st.error(f'Feature intervention failed: {type(e).__name__}: {e}')
+        if st.button('📊 Run strength sweep (0, 0.1, 0.25, 0.5, 1.0, 1.5)',key='sae_sweep'):
+            try:
+                import sae_lab
+                tok,model,device=load_interpreter(hf_model,bool(os.getenv('HF_TOKEN')))
+                rows=[]
+                baseline=generate_model_text(tok,model,device,experiment_prompt,max_new_tokens=120)
+                for val in [0.0,0.1,0.25,0.5,1.0,1.5]:
+                    answer,diag=sae_lab.steer_with_sae_feature(tok,model,device,experiment_prompt,data['layer'],st.session_state['sae_model'],int(chosen),val,120,scope)
+                    rows.append({'Strength':val,'Active prompt tokens':diag['active_prompt_token_count'],'Edited tokens':diag['intervened_prompt_token_count'],'Mean residual change':diag['mean_residual_delta_norm'],'Answer':answer})
+                st.session_state['sae_sweep_result']={'baseline':baseline,'rows':rows,'feature':int(chosen),'scope':scope}
+            except Exception as e: st.error(f'Strength sweep failed: {type(e).__name__}: {e}')
+        sweep=st.session_state.get('sae_sweep_result')
+        if sweep and sweep.get('feature')==int(chosen):
+            st.markdown('**Strength sweep results**')
+            sdf=pd.DataFrame(sweep['rows'])
+            st.dataframe(sdf.drop(columns=['Answer']).round(4),use_container_width=True,hide_index=True)
+            st.write('Baseline:',sweep['baseline'])
+            with st.expander('Answers at each strength'):
+                for row in sweep['rows']: st.write(f"Strength {row['Strength']}: {row['Answer']}")
         if st.session_state.get('sae_result'):
             result=st.session_state['sae_result']
-            st.markdown('### 4 · Experimental result')
+            st.markdown('### 5 · Experimental result')
             left,right=st.columns(2)
             with left: st.markdown('**Baseline · no intervention**'); st.write(result['baseline'])
             with right: st.markdown('**SAE feature intervention**'); st.write(result['steered'])
-            st.caption(f"Feature {result['feature']} · layer {result['layer']} · intervention strength {result['strength']}. The selected SAE code was changed, decoded back into the residual stream, and passed through the remaining model layers.")
+            st.caption(f"Feature {result['feature']} · layer {result['layer']} · strength {result['strength']} · scope {result['scope']}.")
             if result.get('diagnostics'): st.json(result['diagnostics'])
-            st.warning('An output difference is evidence that the intervention influenced this generation, not proof that the feature has a single clean semantic meaning. Repeat on held-out prompts, compare negative strengths and inspect feature activations before drawing conclusions.')
+            st.warning('Interpretation: a changed answer shows causal influence in this run, not a verified human-readable concept. If the feature has zero active prompt tokens, targeted steering correctly makes no change; use the activation table to choose a more suitable test prompt.')
             st.download_button('Download SAE experiment results (JSON)',json.dumps({'metrics':metrics,'features':features,'result':result,'training_texts':data['texts']},indent=2),'sae_experiment.json','application/json',key='sae_download')
 
 with guide_tab:
