@@ -1470,7 +1470,7 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
                 'intervention': result,
                 'strength_sweep': st.session_state.get('sae_sweep_result')
             }
-                        st.caption(f"Saved locally in: {SAE_RUN_DIR} · latest checkpoint is updated automatically after each stage.")
+            st.caption(f"Saved locally in: {SAE_RUN_DIR} · latest checkpoint is updated automatically after each stage.")
             save_label = st.text_input('Name this saved experiment (optional archive)', value='', key='sae_save_label')
             if st.button('💾 Save named copy of this SAE run', key='sae_save_named'):
                 archive_name = save_label.strip() or datetime.now().strftime('sae_run_%Y%m%d_%H%M%S')
