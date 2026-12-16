@@ -1302,11 +1302,28 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
         st.markdown('**Most active learned features**')
         fdf=pd.DataFrame([{'Feature':f['feature'],'Mean activation':f['mean_activation'],'Active token fraction':f['active_fraction']} for f in features])
         st.plotly_chart(px.bar(fdf,x='Feature',y='Mean activation',color='Active token fraction',title='Feature activity across the training examples'),use_container_width=True)
-        chosen=st.selectbox('Inspect a learned feature',[f['feature'] for f in features],format_func=lambda fid:f"Feature {fid} · mean activation {next(f['mean_activation'] for f in features if f['feature']==fid):.4f}",key='sae_feature')
-        selected=next(f for f in features if f['feature']==chosen)
-        st.markdown('**Tokens that activated this feature most strongly**')
-        st.dataframe(pd.DataFrame(selected['top_tokens']),use_container_width=True,hide_index=True)
-        st.caption('These are token positions with the highest SAE activation in the training corpus. A feature may respond to several correlated patterns; human interpretation requires more examples and controls.')
+        st.markdown('### Find features from an example sentence')
+        st.write('Enter a sentence about the pattern you want to investigate. The lab runs that sentence through Gemma and ranks the SAE features activated at each token. Choose one of those features to amplify or suppress in a separate test prompt.')
+        probe_text=st.text_area('Example sentence to inspect','The fisherman sat on the bank of the river.',height=75,key='sae_probe_text')
+        if st.button('🔎 Find features in this sentence',key='sae_probe'):
+            try:
+                import sae_lab
+                tok,model,device=load_interpreter(hf_model,bool(os.getenv('HF_TOKEN')))
+                rows=sae_lab.probe_features(tok,model,device,probe_text,data['layer'],st.session_state['sae_model'],top_per_token=5)
+                st.session_state['sae_probe_rows']=rows
+                st.session_state.pop('sae_result',None)
+            except Exception as e: st.error(f'Feature search failed: {type(e).__name__}: {e}')
+        probe_rows=st.session_state.get('sae_probe_rows',[])
+        if probe_rows:
+            probe_df=pd.DataFrame(probe_rows)
+            st.dataframe(probe_df.rename(columns={'position':'Token position','token':'Token','feature':'Feature ID','activation':'Activation'}),use_container_width=True,hide_index=True)
+            candidates=sorted({r['feature'] for r in probe_rows})
+            chosen=st.selectbox('Feature to intervene on',candidates,format_func=lambda fid:f"Feature {fid} · strongest activation {max(r['activation'] for r in probe_rows if r['feature']==fid):.3f}",key='sae_feature')
+            selected_rows=[r for r in probe_rows if r['feature']==chosen]
+            st.caption(f"Feature {chosen} was among the strongest {5} activations for {len(selected_rows)} token position(s) in your example. This is a candidate association, not a confirmed concept.")
+        else:
+            chosen=st.selectbox('Feature to intervene on',[f['feature'] for f in features],format_func=lambda fid:f"Feature {fid} · mean activation {next(f['mean_activation'] for f in features if f['feature']==fid):.4f}",key='sae_feature_fallback')
+            st.info('Find features in an example sentence above to get a context-specific shortlist. Until then, this uses the most active features across the training set.')
         st.markdown('### 3 · Test the feature experimentally')
         experiment_prompt=st.text_area('Held-out prompt for the intervention','What should a visitor see and do during a day in San Francisco?',height=80,key='sae_test_prompt')
         strength=st.slider('Feature intervention strength',-2.0,5.0,1.0,0.25,key='sae_strength')
