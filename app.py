@@ -1350,11 +1350,11 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
             with st.spinner('Capturing token vectors and training the sparse autoencoder…'):
                 import sae_lab
                 tok,model,device=load_interpreter(hf_model,bool(os.getenv('HF_TOKEN')))
-                acts,labels=sae_lab.collect_activations(tok,model,device,texts,int(sae_layer))
-                sae,metrics=sae_lab.train_topk_sae(acts,expansion=int(sae_expansion),k=int(sae_k),steps=int(sae_steps))
-                features,encoded=sae_lab.feature_summary(sae,acts,labels)
+                acts,labels,contexts=sae_lab.collect_activations(tok,model,device,texts,int(sae_layer),return_metadata=True)
+                sae,metrics=sae_lab.train_topk_sae(acts,expansion=int(sae_expansion),k=int(sae_k),steps=int(sae_steps),device=device)
+                features,encoded=sae_lab.feature_summary(sae,acts,labels,contexts=contexts)
                 st.session_state['sae_model']=sae
-                st.session_state['sae_data']={'activations':acts,'labels':labels,'features':features,'encoded':encoded,'metrics':metrics,'texts':texts,'layer':int(sae_layer),'device':str(device),'expansion':int(sae_expansion),'k':int(sae_k),'steps':int(sae_steps),'model_id':hf_model}
+                st.session_state['sae_data']={'activations':acts,'labels':labels,'contexts':contexts,'features':features,'encoded':encoded,'metrics':metrics,'texts':texts,'layer':int(sae_layer),'device':str(device),'expansion':int(sae_expansion),'k':int(sae_k),'steps':int(sae_steps),'model_id':hf_model}
                 persist_sae_run(snapshot_name='latest')
             st.success('SAE training completed on real Gemma hidden-state vectors.')
         except Exception as e: st.error(f'SAE training failed: {type(e).__name__}: {e}')
@@ -1368,6 +1368,8 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
         b.metric('Learned features',metrics['d_sae'])
         c.metric('Top-K active/token',metrics['k'])
         d.metric('Explained variance',f"{metrics['explained_variance']*100:.1f}%")
+        st.caption(f"Feature usage: {metrics.get('active_features', 'n/a')} active · {metrics.get('dead_features', 'n/a')} dead · training device {metrics.get('training_device', data['device'])}")
+        st.caption(f"Token-level reconstruction MSE: {metrics.get('mean_token_mse', metrics['mse']):.4f} · 95th percentile: {metrics.get('p95_token_mse', 0):.4f}")
         st.caption(f"Layer {data['layer']} · hidden width {metrics['d_in']} · feature density {metrics['feature_density']:.3f} · runtime device {data['device']}")
         hist=pd.DataFrame(metrics['history'])
         st.plotly_chart(px.line(hist,x='step',y=['loss','mse'],title='Training progress · reconstruction loss'),use_container_width=True)
@@ -1450,6 +1452,43 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
             st.write('Baseline:',sweep['baseline'])
             with st.expander('Answers at each strength'):
                 for row in sweep['rows']: st.write(f"Strength {row['Strength']}: {row['Answer']}")
+        st.markdown('### 4 · Test the feature across different prompts')
+        causal_prompts=st.text_area('Validation prompts — one per line',
+            'Explain how bridges are designed.\nSuggest a vegetarian dinner recipe.\nDescribe a busy city street.\nExplain how a river changes a landscape.\nWhat causes an aircraft to turn?',
+            height=120,key='sae_causal_prompts')
+        if st.button('🧪 Run multi-prompt causal validation',key='sae_causal_test'):
+            try:
+                prompts=[x.strip() for x in causal_prompts.splitlines() if x.strip()]
+                if len(prompts)<3: raise ValueError('Enter at least three validation prompts.')
+                with st.spinner('Running baseline and SAE interventions on each held-out prompt…'):
+                    import sae_lab
+                    tok,model,device=load_interpreter(hf_model,bool(os.getenv('HF_TOKEN')))
+                    rows=[]
+                    for test_prompt in prompts:
+                        baseline=generate_model_text(tok,model,device,test_prompt,max_new_tokens=100)
+                        steered,diag=sae_lab.steer_with_sae_feature(tok,model,device,test_prompt,data['layer'],st.session_state['sae_model'],int(chosen),1.0,100,scope)
+                        base_words=set(re.findall(r"[a-z]+",baseline.lower()))
+                        steer_words=set(re.findall(r"[a-z]+",steered.lower()))
+                        union=base_words|steer_words
+                        jaccard=len(base_words&steer_words)/len(union) if union else 1.0
+                        rows.append({'prompt':test_prompt,'baseline':baseline,'steered':steered,
+                                     'word_jaccard':jaccard,'edited_tokens':diag['intervened_prompt_token_count'],
+                                     'active_tokens':diag['active_prompt_token_count'],
+                                     'residual_delta':diag['mean_residual_delta_norm']})
+                st.session_state['sae_causal_validation']={'feature':int(chosen),'layer':data['layer'],'rows':rows,'scope':scope}
+                persist_sae_run(snapshot_name='latest')
+            except Exception as e: st.error(f'Causal validation failed: {type(e).__name__}: {e}')
+        causal=st.session_state.get('sae_causal_validation')
+        if causal and causal.get('feature')==int(chosen):
+            cdf=pd.DataFrame(causal['rows'])
+            st.dataframe(cdf[['prompt','word_jaccard','active_tokens','edited_tokens','residual_delta']].round(4),use_container_width=True,hide_index=True)
+            st.caption('Word Jaccard is a rough lexical-overlap measure, not a semantic score. Lower overlap means more wording changed; it does not by itself mean the feature has a coherent meaning.')
+            with st.expander('Inspect baseline and steered answers for each prompt'):
+                for row in causal['rows']:
+                    st.markdown('**Prompt:** '+row['prompt'])
+                    left,right=st.columns(2)
+                    with left: st.markdown('Baseline'); st.write(row['baseline'])
+                    with right: st.markdown('Intervened'); st.write(row['steered'])
         if st.session_state.get('sae_result'):
             result=st.session_state['sae_result']
             st.markdown('### 5 · Experimental result')
@@ -1468,7 +1507,7 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
                 'feature_search': {'example_text': st.session_state.get('sae_probe_text', ''), 'token_feature_rows': st.session_state.get('sae_probe_rows', [])},
                 'held_out_inspection': st.session_state.get('sae_prompt_inspection'),
                 'intervention': result,
-                'strength_sweep': st.session_state.get('sae_sweep_result')
+                'strength_sweep': st.session_state.get('sae_sweep_result'), 'causal_validation': st.session_state.get('sae_causal_validation')
             }
             st.caption(f"Saved locally in: {SAE_RUN_DIR} · latest checkpoint is updated automatically after each stage.")
             save_label = st.text_input('Name this saved experiment (optional archive)', value='', key='sae_save_label')
