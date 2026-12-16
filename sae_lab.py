@@ -218,8 +218,12 @@ def steer_with_sae_feature(tok, model, device, prompt, layer_index, sae, feature
             baseline_reconstruction = sae.decoder(sparse)
             before = sparse[..., feature_id]
             prompt_before = before[:, :prompt_len]
-            active_mask = prompt_before > 0
-            mask = active_mask if scope == "active_prompt_tokens" else torch.ones_like(active_mask, dtype=torch.bool)
+            input_ids = inputs["input_ids"][0].detach().cpu().tolist()
+            special_ids = set(getattr(tok, "all_special_ids", []) or [])
+            ordinary_mask = torch.tensor([[token_id not in special_ids for token_id in input_ids]],
+                                          device=prompt_before.device, dtype=torch.bool)
+            active_mask = (prompt_before > 0) & ordinary_mask
+            mask = active_mask if scope == "active_prompt_tokens" else ordinary_mask
             positive_values = prompt_before[active_mask]
             reference = positive_values.mean() if positive_values.numel() else prompt_before.new_tensor(0.0)
             prompt_after = torch.clamp(prompt_before + float(strength) * reference, min=0.0)
