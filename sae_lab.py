@@ -89,6 +89,24 @@ def feature_summary(sae, activations, token_labels, top_n=24):
                          "top_tokens":[{"token":str(token_labels[i]),"activation":float(scores[i])} for i in top]})
     return rows, acts.detach()
 
+
+def probe_features(tok, model, device, text, layer_index, sae, top_per_token=5):
+    """Find SAE features activated by each token in a user-supplied example."""
+    encoded = tok(text, return_tensors="pt", truncation=True, max_length=192).to(device)
+    with torch.no_grad():
+        out = model(**encoded, output_hidden_states=True, use_cache=False, return_dict=True)
+        vectors = out.hidden_states[layer_index + 1][0].float()
+        _, sparse, _ = sae.to(device)(vectors)
+    tokens = tok.convert_ids_to_tokens(encoded["input_ids"][0].detach().cpu().tolist())
+    rows = []
+    for position, token in enumerate(tokens):
+        values, ids = torch.topk(sparse[position], min(int(top_per_token), sparse.shape[-1]))
+        for value, feature_id in zip(values.detach().cpu().tolist(), ids.detach().cpu().tolist()):
+            if value > 0:
+                rows.append({"position": int(position), "token": str(token),
+                             "feature": int(feature_id), "activation": float(value)})
+    return rows
+
 def steer_with_sae_feature(tok, model, device, prompt, layer_index, sae, feature_id, strength=1.0, max_new_tokens=100):
     """Intervene on one SAE code, decode the change, and add it to the residual stream.
 
