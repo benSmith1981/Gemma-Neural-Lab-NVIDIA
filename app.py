@@ -93,7 +93,8 @@ def persist_sae_run(data=None, sae=None, snapshot_name='latest'):
         'probe_rows': st.session_state.get('sae_probe_rows', []),
         'prompt_inspection': st.session_state.get('sae_prompt_inspection'),
         'result': st.session_state.get('sae_result'),
-        'sweep_result': st.session_state.get('sae_sweep_result')
+        'sweep_result': st.session_state.get('sae_sweep_result'),
+        'causal_validation': st.session_state.get('sae_causal_validation')
     }
     with open(meta_path, 'w', encoding='utf-8') as handle:
         json.dump(metadata, handle, indent=2, default=lambda value: value.item() if hasattr(value, 'item') else str(value))
@@ -130,6 +131,7 @@ def restore_latest_sae_run():
         st.session_state['sae_prompt_inspection'] = metadata.get('prompt_inspection')
         st.session_state['sae_result'] = metadata.get('result')
         st.session_state['sae_sweep_result'] = metadata.get('sweep_result')
+        st.session_state['sae_causal_validation'] = metadata.get('causal_validation')
         return True
     except Exception as exc:
         st.warning(f'Could not restore saved SAE run: {type(exc).__name__}: {exc}')
@@ -1499,7 +1501,7 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
             if result.get('diagnostics'): st.json(result['diagnostics'])
             st.warning('Interpretation: a changed answer shows causal influence in this run, not a verified human-readable concept. If the feature has zero active prompt tokens, targeted steering correctly makes no change; use the activation table to choose a more suitable test prompt.')
             report = {
-                'report_version': 2,
+                'report_version': 3,
                 'created_at_utc': datetime.now(timezone.utc).isoformat(),
                 'model': {'model_id': data.get('model_id', hf_model), 'layer': data['layer'], 'device': data['device']},
                 'sae_config': {'expansion': data.get('expansion'), 'top_k': data.get('k'), 'training_steps': data.get('steps'), 'input_width': metrics.get('d_in'), 'feature_count': metrics.get('d_sae')},
