@@ -236,16 +236,20 @@ def steer_with_sae_feature(tok, model, device, prompt, layer_index, sae, feature
             changed = (x + delta).to(original_dtype)
             applied = mask & (reference > 0)
             applied_delta = delta[:, :prompt_len]
+            applied_norms = torch.linalg.vector_norm(applied_delta, dim=-1)[applied]
+            mean_applied_norm = float(applied_norms.mean().cpu()) if applied_norms.numel() else 0.0
+            max_applied_norm = float(applied_norms.max().cpu()) if applied_norms.numel() else 0.0
             diagnostics.update({
                 "feature": feature_id, "scope": scope, "strength": float(strength),
                 "prompt_token_count": prompt_len,
                 "active_prompt_token_count": int(active_mask.sum().cpu()),
                 "intervened_prompt_token_count": int(applied.sum().cpu()),
+                "special_tokens_excluded": int((~ordinary_mask).sum().cpu()),
                 "mean_feature_activation_before": float(prompt_before.mean().cpu()),
                 "mean_feature_activation_after": float(prompt_after.mean().cpu()),
                 "reference_activation": float(reference.cpu()),
-                "mean_residual_delta_norm": float(torch.linalg.vector_norm(applied_delta, dim=-1).mean().cpu()),
-                "max_residual_delta_norm": float(torch.linalg.vector_norm(applied_delta, dim=-1).max().cpu())
+                "mean_residual_delta_norm": mean_applied_norm,
+                "max_residual_delta_norm": max_applied_norm
             })
         return (changed,) + output[1:] if isinstance(output, tuple) else changed
 
