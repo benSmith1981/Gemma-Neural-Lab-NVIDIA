@@ -1417,8 +1417,8 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
         st.markdown('### 4 · Run a controlled intervention')
         scope_label=st.radio('Where should the intervention apply?',['Only tokens where this feature is naturally active','Every input-prompt token'],horizontal=True,key='sae_scope_label')
         scope='active_prompt_tokens' if scope_label.startswith('Only') else 'all_prompt_tokens'
-        strength=st.slider('Feature intervention strength',0.0,1.5,0.25,0.05,key='sae_strength')
-        st.caption('Strength is now a multiplier of the feature’s mean positive activation in this prompt. The targeted mode does nothing if the feature is inactive everywhere.')
+        strength=st.slider('Feature intervention strength (× mean activation)',0.0,10.0,1.0,0.1,key='sae_strength')
+        st.caption('Strength is a multiplier of this feature’s mean positive activation in the prompt. Try 1–3 first, then 5–10 cautiously. Large values can disrupt the model rather than reveal a clean concept. The targeted mode does nothing if the feature is inactive everywhere.')
         if st.button('▶ Compare baseline vs SAE-steered answer',key='sae_run'):
             try:
                 with st.spinner('Measuring activations and generating baseline and steered answers…'):
@@ -1430,13 +1430,13 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
                 st.session_state['sae_result']={'baseline':baseline,'steered':steered,'diagnostics':diagnostics,'inspection':inspection_rows,'prompt':experiment_prompt,'feature':int(chosen),'strength':float(strength),'layer':data['layer'],'scope':scope}
                 persist_sae_run(snapshot_name='latest')
             except Exception as e: st.error(f'Feature intervention failed: {type(e).__name__}: {e}')
-        if st.button('📊 Run strength sweep (0, 0.1, 0.25, 0.5, 1.0, 1.5)',key='sae_sweep'):
+        if st.button('📊 Run strength sweep (0, 0.25, 0.5, 1, 2, 3, 5, 7.5, 10)',key='sae_sweep'):
             try:
                 import sae_lab
                 tok,model,device=load_interpreter(hf_model,bool(os.getenv('HF_TOKEN')))
                 rows=[]
                 baseline=generate_model_text(tok,model,device,experiment_prompt,max_new_tokens=120)
-                for val in [0.0,0.1,0.25,0.5,1.0,1.5]:
+                for val in [0.0,0.25,0.5,1.0,2.0,3.0,5.0,7.5,10.0]:
                     answer,diag=sae_lab.steer_with_sae_feature(tok,model,device,experiment_prompt,data['layer'],st.session_state['sae_model'],int(chosen),val,120,scope)
                     rows.append({'Strength':val,'Active prompt tokens':diag['active_prompt_token_count'],'Edited tokens':diag['intervened_prompt_token_count'],'Mean residual change':diag['mean_residual_delta_norm'],'Answer':answer})
                 st.session_state['sae_sweep_result']={'baseline':baseline,'rows':rows,'feature':int(chosen),'scope':scope}
