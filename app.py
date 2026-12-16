@@ -1316,6 +1316,7 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
                     # Streamlit reruns the script on each interaction, so local
                     # variables from the earlier SAE training click no longer exist.
                     # Reload through the cached model loader for this experiment.
+                    import sae_lab
                     tok, model, device = load_interpreter(hf_model, bool(os.getenv('HF_TOKEN')))
                     baseline=generate_model_text(tok,model,device,experiment_prompt,max_new_tokens=120)
                     steered,diagnostics=sae_lab.steer_with_sae_feature(tok,model,device,experiment_prompt,data['layer'],st.session_state['sae_model'],int(chosen),float(strength),120)
