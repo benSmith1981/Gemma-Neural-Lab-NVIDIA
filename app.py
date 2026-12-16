@@ -443,7 +443,7 @@ with st.sidebar:
     hf_model = st.text_input('Hugging Face model ID', DEFAULT_HF_MODEL, help='Gemma downloads may require accepting Google’s licence on Hugging Face and setting HF_TOKEN.')
     st.caption('Ollama generates agent replies. Transformers loads corresponding Hugging Face weights to inspect hidden states.')
 
-agents_tab, compare_tab, network_tab, vector_tab, steering_tab, token3d_tab, global_vocab_tab, context_lab_tab, semantic_lab_tab, guide_tab = st.tabs(['🤖 Agent experiment', '🔬 Compare words & questions', '🕸️ Neural activity explorer', '🌌 Vector space explorer', '🧪 Feature steering lab', '🧊 3D token manipulation', '🌐 Global vocabulary space', '🧭 Context trajectory lab', '🧠 Semantic Confusion Lab', '📘 How to interpret this'])
+agents_tab, compare_tab, network_tab, vector_tab, steering_tab, token3d_tab, global_vocab_tab, context_lab_tab, semantic_lab_tab, sae_tab, guide_tab = st.tabs(['🤖 Agent experiment', '🔬 Compare words & questions', '🕸️ Neural activity explorer', '🌌 Vector space explorer', '🧪 Feature steering lab', '🧊 3D token manipulation', '🌐 Global vocabulary space', '🧭 Context trajectory lab', '🧠 Semantic Confusion Lab', '🧬 Sparse Autoencoder Lab', '📘 How to interpret this'])
 
 with agents_tab:
     st.subheader('Watch agents reason together')
@@ -1235,6 +1235,97 @@ with semantic_lab_tab:
             st.caption(f"Steering {result['word']} · layers {result['layers'][0]}–{result['layers'][-1]} · relative strength {result['strength']} · scope {result['scope']} · examples {result['positive_count']} financial / {result['negative_count']} river.")
             st.caption('Bias score is a transparent keyword-count heuristic, not a semantic classifier: positive means more financial keywords than river keywords.')
             st.warning('An answer change shows causal influence on this generation, not proof that the model has permanently redefined the word. Compare the held-out contexts and negative strengths.')
+
+
+with sae_tab:
+    st.subheader('Sparse Autoencoder Feature Lab')
+    st.markdown('Train a small Top-K sparse autoencoder on real Gemma residual-stream activations, inspect the learned dictionary, then intervene on one learned feature and compare outputs.')
+    with st.expander('🧭 What is a sparse autoencoder actually doing?', expanded=True):
+        st.markdown("""
+**Plain-English explanation**
+
+A transformer layer produces a vector for every token. For Gemma 3 1B that vector has 1,152 numbers. Those numbers are mixed together: a single direction can contribute to many different patterns.
+
+A sparse autoencoder (SAE) learns a dictionary of candidate directions:
+
+1. **Collect:** save real token vectors from the selected Gemma layer and your example texts.
+2. **Encode:** convert each 1,152-number vector into scores for a larger set of candidate features.
+3. **Make sparse:** keep only the strongest *K* positive feature scores for each token; set the rest to zero.
+4. **Decode:** combine the selected feature directions to reconstruct the original vector.
+5. **Learn:** adjust the encoder and decoder so the reconstruction gets closer to the original while using a sparse code.
+
+The visual pipeline below shows what is learned. It does **not** mean the app has automatically discovered human-readable concepts. We inspect which tokens activate each feature and test interventions to investigate possible meanings.
+""")
+        flow = go.Figure()
+        flow.add_trace(go.Sankey(
+            node=dict(label=['Token residual vector\n1,152 values','SAE encoder\n2,304 scores','Top-K selection\n32 active features','Decoder dictionary\n2,304 directions','Reconstructed vector\n1,152 values'],pad=22,thickness=18),
+            link=dict(source=[0,1,2,3],target=[1,2,3,4],value=[1152,2304,32,1152])
+        ))
+        flow.update_layout(title='What the SAE learns and reconstructs',height=300,margin=dict(l=10,r=10,t=45,b=10))
+        st.plotly_chart(flow,use_container_width=True)
+        st.caption('Illustrative flow diagram; the numbers update to the configured dimensions when you train. It is not a plot of the learned feature values.')
+    st.markdown('### 1 · Build a training dataset')
+    sae_texts = st.text_area('Training examples — one prompt per line',
+        'The Golden Gate Bridge is in San Francisco.\nTourists photograph the Golden Gate Bridge.\nThe bridge spans the Golden Gate strait.\nBristol has the Clifton Suspension Bridge.\nThe fisherman sat on the bank of the river.\nThe customer deposited money at the bank.\nA dog chased a ball across the grass.\nThe aircraft flew above the coastline.',
+        height=170,key='sae_training_texts')
+    c1,c2,c3,c4=st.columns(4)
+    with c1: sae_layer=st.number_input('Transformer layer',min_value=0,max_value=25,value=12,step=1,key='sae_layer')
+    with c2: sae_expansion=st.selectbox('Dictionary expansion',[2,4],index=0,key='sae_expansion')
+    with c3: sae_k=st.selectbox('Top-K features per token',[8,16,32,64],index=2,key='sae_k')
+    with c4: sae_steps=st.select_slider('Training steps',[100,250,500,1000],value=500,key='sae_steps')
+    st.caption('Start with a modest dataset and 500 steps. More varied text generally gives a more useful feature dictionary. On the Mac this may be slower than on the NVIDIA GPU.')
+    if st.button('🧠 Train SAE on captured Gemma activations',type='primary',key='sae_train'):
+        try:
+            texts=[x.strip() for x in sae_texts.splitlines() if x.strip()]
+            if len(texts)<4: raise ValueError('Enter at least four varied training prompts.')
+            with st.spinner('Capturing token vectors and training the sparse autoencoder…'):
+                import sae_lab
+                tok,model,device=load_interpreter(hf_model,bool(os.getenv('HF_TOKEN')))
+                acts,labels=sae_lab.collect_activations(tok,model,device,texts,int(sae_layer))
+                sae,metrics=sae_lab.train_topk_sae(acts,expansion=int(sae_expansion),k=int(sae_k),steps=int(sae_steps))
+                features,encoded=sae_lab.feature_summary(sae,acts,labels)
+                st.session_state['sae_model']=sae
+                st.session_state['sae_data']={'activations':acts,'labels':labels,'features':features,'encoded':encoded,'metrics':metrics,'texts':texts,'layer':int(sae_layer),'device':str(device)}
+            st.success('SAE training completed on real Gemma hidden-state vectors.')
+        except Exception as e: st.error(f'SAE training failed: {type(e).__name__}: {e}')
+    if st.session_state.get('sae_data'):
+        data=st.session_state['sae_data']; metrics=data['metrics']; features=data['features']
+        st.markdown('### 2 · What did the autoencoder learn?')
+        a,b,c,d=st.columns(4)
+        a.metric('Activation vectors',metrics['n_samples'])
+        b.metric('Learned features',metrics['d_sae'])
+        c.metric('Top-K active/token',metrics['k'])
+        d.metric('Explained variance',f"{metrics['explained_variance']*100:.1f}%")
+        st.caption(f"Layer {data['layer']} · hidden width {metrics['d_in']} · feature density {metrics['feature_density']:.3f} · runtime device {data['device']}")
+        hist=pd.DataFrame(metrics['history'])
+        st.plotly_chart(px.line(hist,x='step',y=['loss','mse'],title='Training progress · reconstruction loss'),use_container_width=True)
+        st.markdown('**Most active learned features**')
+        fdf=pd.DataFrame([{'Feature':f['feature'],'Mean activation':f['mean_activation'],'Active token fraction':f['active_fraction']} for f in features])
+        st.plotly_chart(px.bar(fdf,x='Feature',y='Mean activation',color='Active token fraction',title='Feature activity across the training examples'),use_container_width=True)
+        chosen=st.selectbox('Inspect a learned feature',[f['feature'] for f in features],format_func=lambda fid:f"Feature {fid} · mean activation {next(f['mean_activation'] for f in features if f['feature']==fid):.4f}",key='sae_feature')
+        selected=next(f for f in features if f['feature']==chosen)
+        st.markdown('**Tokens that activated this feature most strongly**')
+        st.dataframe(pd.DataFrame(selected['top_tokens']),use_container_width=True,hide_index=True)
+        st.caption('These are token positions with the highest SAE activation in the training corpus. A feature may respond to several correlated patterns; human interpretation requires more examples and controls.')
+        st.markdown('### 3 · Test the feature experimentally')
+        experiment_prompt=st.text_area('Held-out prompt for the intervention','What should a visitor see and do during a day in San Francisco?',height=80,key='sae_test_prompt')
+        strength=st.slider('Feature intervention strength',-2.0,5.0,1.0,0.25,key='sae_strength')
+        if st.button('▶ Compare baseline vs SAE-steered answer',key='sae_run'):
+            try:
+                with st.spinner('Generating baseline and feature-intervened answers…'):
+                    baseline=generate_model_text(tok,model,data['device'],experiment_prompt,max_new_tokens=120)
+                    steered,_=sae_lab.steer_with_sae_feature(tok,model,data['device'],experiment_prompt,data['layer'],st.session_state['sae_model'],int(chosen),float(strength),120)
+                st.session_state['sae_result']={'baseline':baseline,'steered':steered,'prompt':experiment_prompt,'feature':int(chosen),'strength':float(strength),'layer':data['layer']}
+            except Exception as e: st.error(f'Feature intervention failed: {type(e).__name__}: {e}')
+        if st.session_state.get('sae_result'):
+            result=st.session_state['sae_result']
+            st.markdown('### 4 · Experimental result')
+            left,right=st.columns(2)
+            with left: st.markdown('**Baseline · no intervention**'); st.write(result['baseline'])
+            with right: st.markdown('**SAE feature intervention**'); st.write(result['steered'])
+            st.caption(f"Feature {result['feature']} · layer {result['layer']} · intervention strength {result['strength']}. The decoder direction for this SAE feature was added during the selected layer's forward pass.")
+            st.warning('An output difference is evidence that the intervention influenced this generation, not proof that the feature has a single clean semantic meaning. Repeat on held-out prompts, compare negative strengths and inspect feature activations before drawing conclusions.')
+            st.download_button('Download SAE experiment results (JSON)',json.dumps({'metrics':metrics,'features':features,'result':result,'training_texts':data['texts']},indent=2),'sae_experiment.json','application/json',key='sae_download')
 
 with guide_tab:
     st.subheader('What this lab actually measures')
