@@ -1378,6 +1378,11 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
         st.markdown('**Most active learned features**')
         fdf=pd.DataFrame([{'Feature':f['feature'],'Mean activation':f['mean_activation'],'Active token fraction':f['active_fraction']} for f in features])
         st.plotly_chart(px.bar(fdf,x='Feature',y='Mean activation',color='Active token fraction',title='Feature activity across the training examples'),use_container_width=True)
+        with st.expander('Inspect the strongest training examples with their original context'):
+            context_feature=st.selectbox('Feature examples',[f['feature'] for f in features],key='sae_context_feature')
+            context_item=next(f for f in features if f['feature']==context_feature)
+            st.dataframe(pd.DataFrame(context_item['top_tokens']),use_container_width=True,hide_index=True)
+            st.caption('Each row links a token activation back to the sentence it came from. Special tokenizer tokens are excluded from SAE training.')
         st.markdown('### Find features from an example sentence')
         st.write('Enter a sentence about the pattern you want to investigate. The lab runs that sentence through Gemma and ranks the SAE features activated at each token. Choose one of those features to amplify or suppress in a separate test prompt.')
         probe_text=st.text_area('Example sentence to inspect','The fisherman sat on the bank of the river.',height=75,key='sae_probe_text')
@@ -1414,7 +1419,9 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
         inspection=st.session_state.get('sae_prompt_inspection')
         if inspection and inspection.get('feature')==int(chosen) and inspection.get('prompt')==experiment_prompt:
             idf=pd.DataFrame(inspection['rows'])
-            st.metric('Tokens where this feature is active',f"{int(idf['active'].sum())} / {len(idf)}")
+            if 'is_special_token' in idf.columns:
+                idf=idf[~idf['is_special_token']].copy()
+            st.metric('Ordinary text tokens where this feature is active',f"{int(idf['active'].sum())} / {len(idf)}")
             st.plotly_chart(px.bar(idf,x='token',y='activation',hover_data=['position','active'],title=f"Feature {chosen} activation by input token"),use_container_width=True)
             st.dataframe(idf[['position','token','activation','active']].rename(columns={'position':'Token position','token':'Token','activation':'Feature activation','active':'Active'}),use_container_width=True,hide_index=True)
             st.caption('Only positive Top-K activations count as active. A zero means the feature was not selected by the SAE for that token.')
