@@ -67,6 +67,74 @@ def inspect_text(text, model_id, max_tokens=64):
         attn = out.attentions[-1][0].float().mean(dim=0).detach().cpu().numpy()
     return tokens, hs, attn
 
+
+SAE_RUN_DIR = os.getenv('SAE_RUN_DIR', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sae_runs'))
+
+def persist_sae_run(data=None, sae=None, snapshot_name='latest'):
+    """Persist SAE weights, activation tensors and experiment outputs locally."""
+    import torch
+    data = data or st.session_state.get('sae_data')
+    sae = sae or st.session_state.get('sae_model')
+    if not data or sae is None:
+        return
+    os.makedirs(SAE_RUN_DIR, exist_ok=True)
+    safe_name = re.sub(r'[^a-zA-Z0-9_-]+', '_', str(snapshot_name)).strip('_') or 'latest'
+    tensor_path = os.path.join(SAE_RUN_DIR, safe_name + '.pt')
+    meta_path = os.path.join(SAE_RUN_DIR, safe_name + '.json')
+    tensor_payload = {
+        'sae_state_dict': {k: v.detach().cpu() for k, v in sae.state_dict().items()},
+        'activations': data['activations'].detach().cpu(),
+        'encoded': data['encoded'].detach().cpu() if hasattr(data.get('encoded'), 'detach') else torch.tensor([])
+    }
+    torch.save(tensor_payload, tensor_path)
+    metadata = {
+        'saved_at_utc': datetime.now(timezone.utc).isoformat(),
+        'data': {k: v for k, v in data.items() if k not in ('activations', 'encoded')},
+        'probe_rows': st.session_state.get('sae_probe_rows', []),
+        'prompt_inspection': st.session_state.get('sae_prompt_inspection'),
+        'result': st.session_state.get('sae_result'),
+        'sweep_result': st.session_state.get('sae_sweep_result')
+    }
+    with open(meta_path, 'w', encoding='utf-8') as handle:
+        json.dump(metadata, handle, indent=2, default=lambda value: value.item() if hasattr(value, 'item') else str(value))
+
+def restore_latest_sae_run():
+    """Restore the latest local SAE checkpoint without rerunning model activation collection."""
+    import torch
+    tensor_path = os.path.join(SAE_RUN_DIR, 'latest.pt')
+    meta_path = os.path.join(SAE_RUN_DIR, 'latest.json')
+    if not (os.path.isfile(tensor_path) and os.path.isfile(meta_path)):
+        return False
+    try:
+        with open(meta_path, 'r', encoding='utf-8') as handle:
+            metadata = json.load(handle)
+        try:
+            payload = torch.load(tensor_path, map_location='cpu', weights_only=True)
+        except TypeError:
+            payload = torch.load(tensor_path, map_location='cpu')
+        import sae_lab
+        saved = metadata['data']
+        state = payload['sae_state_dict']
+        d_in = int(saved['metrics']['d_in'])
+        d_sae = int(saved['metrics']['d_sae'])
+        k = int(saved.get('k', saved['metrics'].get('k', 32)))
+        sae = sae_lab.TopKSAE(d_in, d_sae, k)
+        sae.load_state_dict(state)
+        device = 'cuda' if str(saved.get('device', '')).startswith('cuda') and torch.cuda.is_available() else ('mps' if torch.backends.mps.is_available() else 'cpu')
+        sae.to(device).eval()
+        saved['activations'] = payload['activations']
+        saved['encoded'] = payload.get('encoded', torch.tensor([]))
+        st.session_state['sae_model'] = sae
+        st.session_state['sae_data'] = saved
+        st.session_state['sae_probe_rows'] = metadata.get('probe_rows', [])
+        st.session_state['sae_prompt_inspection'] = metadata.get('prompt_inspection')
+        st.session_state['sae_result'] = metadata.get('result')
+        st.session_state['sae_sweep_result'] = metadata.get('sweep_result')
+        return True
+    except Exception as exc:
+        st.warning(f'Could not restore saved SAE run: {type(exc).__name__}: {exc}')
+        return False
+
 def safe_tokens(tokens):
     return [str(t).replace('▁','␠').replace('Ġ','␠') for t in tokens]
 
@@ -1287,8 +1355,11 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
                 features,encoded=sae_lab.feature_summary(sae,acts,labels)
                 st.session_state['sae_model']=sae
                 st.session_state['sae_data']={'activations':acts,'labels':labels,'features':features,'encoded':encoded,'metrics':metrics,'texts':texts,'layer':int(sae_layer),'device':str(device),'expansion':int(sae_expansion),'k':int(sae_k),'steps':int(sae_steps),'model_id':hf_model}
+                persist_sae_run(snapshot_name='latest')
             st.success('SAE training completed on real Gemma hidden-state vectors.')
         except Exception as e: st.error(f'SAE training failed: {type(e).__name__}: {e}')
+    if not st.session_state.get('sae_data') and restore_latest_sae_run():
+        st.success('Restored your latest saved SAE run. You do not need to retrain it.')
     if st.session_state.get('sae_data'):
         data=st.session_state['sae_data']; metrics=data['metrics']; features=data['features']
         st.markdown('### 2 · What did the autoencoder learn?')
@@ -1313,6 +1384,7 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
                 rows=sae_lab.probe_features(tok,model,device,probe_text,data['layer'],st.session_state['sae_model'],top_per_token=5)
                 st.session_state['sae_probe_rows']=rows
                 st.session_state.pop('sae_result',None)
+                persist_sae_run(snapshot_name='latest')
             except Exception as e: st.error(f'Feature search failed: {type(e).__name__}: {e}')
         probe_rows=st.session_state.get('sae_probe_rows',[])
         if probe_rows:
@@ -1333,6 +1405,7 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
                 tok,model,device=load_interpreter(hf_model,bool(os.getenv('HF_TOKEN')))
                 rows=sae_lab.inspect_feature_on_prompt(tok,model,device,experiment_prompt,data['layer'],st.session_state['sae_model'],int(chosen))
                 st.session_state['sae_prompt_inspection']={'rows':rows,'feature':int(chosen),'prompt':experiment_prompt}
+                persist_sae_run(snapshot_name='latest')
             except Exception as e: st.error(f'Prompt feature inspection failed: {type(e).__name__}: {e}')
         inspection=st.session_state.get('sae_prompt_inspection')
         if inspection and inspection.get('feature')==int(chosen) and inspection.get('prompt')==experiment_prompt:
@@ -1355,6 +1428,7 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
                     baseline=generate_model_text(tok,model,device,experiment_prompt,max_new_tokens=120)
                     steered,diagnostics=sae_lab.steer_with_sae_feature(tok,model,device,experiment_prompt,data['layer'],st.session_state['sae_model'],int(chosen),float(strength),120,scope)
                 st.session_state['sae_result']={'baseline':baseline,'steered':steered,'diagnostics':diagnostics,'inspection':inspection_rows,'prompt':experiment_prompt,'feature':int(chosen),'strength':float(strength),'layer':data['layer'],'scope':scope}
+                persist_sae_run(snapshot_name='latest')
             except Exception as e: st.error(f'Feature intervention failed: {type(e).__name__}: {e}')
         if st.button('📊 Run strength sweep (0, 0.1, 0.25, 0.5, 1.0, 1.5)',key='sae_sweep'):
             try:
@@ -1366,6 +1440,7 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
                     answer,diag=sae_lab.steer_with_sae_feature(tok,model,device,experiment_prompt,data['layer'],st.session_state['sae_model'],int(chosen),val,120,scope)
                     rows.append({'Strength':val,'Active prompt tokens':diag['active_prompt_token_count'],'Edited tokens':diag['intervened_prompt_token_count'],'Mean residual change':diag['mean_residual_delta_norm'],'Answer':answer})
                 st.session_state['sae_sweep_result']={'baseline':baseline,'rows':rows,'feature':int(chosen),'scope':scope}
+                persist_sae_run(snapshot_name='latest')
             except Exception as e: st.error(f'Strength sweep failed: {type(e).__name__}: {e}')
         sweep=st.session_state.get('sae_sweep_result')
         if sweep and sweep.get('feature')==int(chosen):
@@ -1395,6 +1470,12 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
                 'intervention': result,
                 'strength_sweep': st.session_state.get('sae_sweep_result')
             }
+                        st.caption(f"Saved locally in: {SAE_RUN_DIR} · latest checkpoint is updated automatically after each stage.")
+            save_label = st.text_input('Name this saved experiment (optional archive)', value='', key='sae_save_label')
+            if st.button('💾 Save named copy of this SAE run', key='sae_save_named'):
+                archive_name = save_label.strip() or datetime.now().strftime('sae_run_%Y%m%d_%H%M%S')
+                persist_sae_run(snapshot_name=archive_name)
+                st.success(f'Saved experiment as {archive_name}.pt and {archive_name}.json')
             st.download_button('Download FULL SAE experiment report (JSON)',json.dumps(report,indent=2,default=lambda value: value.item() if hasattr(value,'item') else str(value)),'sae_full_experiment_report.json','application/json',key='sae_download_full')
 
 with guide_tab:
