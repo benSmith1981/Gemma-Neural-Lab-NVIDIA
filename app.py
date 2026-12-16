@@ -1314,8 +1314,8 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
             try:
                 with st.spinner('Generating baseline and feature-intervened answers…'):
                     baseline=generate_model_text(tok,model,data['device'],experiment_prompt,max_new_tokens=120)
-                    steered,_=sae_lab.steer_with_sae_feature(tok,model,data['device'],experiment_prompt,data['layer'],st.session_state['sae_model'],int(chosen),float(strength),120)
-                st.session_state['sae_result']={'baseline':baseline,'steered':steered,'prompt':experiment_prompt,'feature':int(chosen),'strength':float(strength),'layer':data['layer']}
+                    steered,diagnostics=sae_lab.steer_with_sae_feature(tok,model,data['device'],experiment_prompt,data['layer'],st.session_state['sae_model'],int(chosen),float(strength),120)
+                st.session_state['sae_result']={'baseline':baseline,'steered':steered,'diagnostics':diagnostics,'prompt':experiment_prompt,'feature':int(chosen),'strength':float(strength),'layer':data['layer']}
             except Exception as e: st.error(f'Feature intervention failed: {type(e).__name__}: {e}')
         if st.session_state.get('sae_result'):
             result=st.session_state['sae_result']
@@ -1323,7 +1323,8 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
             left,right=st.columns(2)
             with left: st.markdown('**Baseline · no intervention**'); st.write(result['baseline'])
             with right: st.markdown('**SAE feature intervention**'); st.write(result['steered'])
-            st.caption(f"Feature {result['feature']} · layer {result['layer']} · intervention strength {result['strength']}. The decoder direction for this SAE feature was added during the selected layer's forward pass.")
+            st.caption(f"Feature {result['feature']} · layer {result['layer']} · intervention strength {result['strength']}. The selected SAE code was changed, decoded back into the residual stream, and passed through the remaining model layers.")
+            if result.get('diagnostics'): st.json(result['diagnostics'])
             st.warning('An output difference is evidence that the intervention influenced this generation, not proof that the feature has a single clean semantic meaning. Repeat on held-out prompts, compare negative strengths and inspect feature activations before drawing conclusions.')
             st.download_button('Download SAE experiment results (JSON)',json.dumps({'metrics':metrics,'features':features,'result':result,'training_texts':data['texts']},indent=2),'sae_experiment.json','application/json',key='sae_download')
 
