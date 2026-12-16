@@ -90,19 +90,48 @@ def feature_summary(sae, activations, token_labels, top_n=24):
     return rows, acts.detach()
 
 def steer_with_sae_feature(tok, model, device, prompt, layer_index, sae, feature_id, strength=1.0, max_new_tokens=100):
+    """Intervene on one SAE code, decode the change, and add it to the residual stream.
+
+    strength is measured in units of the selected feature's mean positive
+    activation on the current layer output. Positive values amplify; negative
+    values suppress. The intervention is temporary and does not change weights.
+    """
     formatted = format_prompt(tok, prompt)
     inputs = tok(formatted, return_tensors="pt", truncation=True, max_length=256).to(device)
-    decoder = sae.decoder.weight[:, int(feature_id)].detach().to(device=device, dtype=torch.float32)
-    norm = torch.linalg.vector_norm(decoder).clamp_min(1e-8)
-    decoder = decoder / norm
+    sae = sae.to(device)
+    sae.eval()
     blocks = find_layers(model)
     if layer_index < 0 or layer_index >= len(blocks):
         raise ValueError("Layer index is outside the transformer.")
+    feature_id = int(feature_id)
+    if feature_id < 0 or feature_id >= sae.decoder.weight.shape[1]:
+        raise ValueError("Feature index is outside the SAE dictionary.")
+    diagnostics = {}
     def hook(_module, _inputs, output):
         hidden = output[0] if isinstance(output, tuple) else output
-        changed = hidden.clone()
-        delta = (decoder * float(strength) * torch.linalg.vector_norm(hidden.float(), dim=-1).mean()).to(hidden.dtype)
-        changed = changed + delta.view(1,1,-1)
+        original_dtype = hidden.dtype
+        x = hidden.float()
+        with torch.no_grad():
+            pre = sae.encoder(x - sae.decoder.bias)
+            positive = torch.relu(pre)
+            values, indices = torch.topk(positive, k=min(sae.k, positive.shape[-1]), dim=-1)
+            sparse = torch.zeros_like(positive).scatter_(-1, indices, values)
+            baseline_reconstruction = sae.decoder(sparse)
+            before = sparse[..., feature_id]
+            reference = before[before > 0].mean() if torch.any(before > 0) else positive.mean().clamp_min(1e-4)
+            after = torch.clamp(before + float(strength) * reference, min=0.0)
+            changed_sparse = sparse.clone()
+            changed_sparse[..., feature_id] = after
+            edited_reconstruction = sae.decoder(changed_sparse)
+            delta = edited_reconstruction - baseline_reconstruction
+            changed = (x + delta).to(original_dtype)
+            diagnostics.update({
+                "feature": feature_id,
+                "mean_feature_activation_before": float(before.mean().cpu()),
+                "mean_feature_activation_after": float(after.mean().cpu()),
+                "mean_residual_delta_norm": float(torch.linalg.vector_norm(delta, dim=-1).mean().cpu()),
+                "active_token_fraction": float((before > 0).float().mean().cpu())
+            })
         return (changed,) + output[1:] if isinstance(output, tuple) else changed
     handle=blocks[layer_index].register_forward_hook(hook)
     try:
@@ -111,7 +140,7 @@ def steer_with_sae_feature(tok, model, device, prompt, layer_index, sae, feature
         answer=tok.decode(generated[0,inputs["input_ids"].shape[1]:],skip_special_tokens=True).strip()
     finally:
         handle.remove()
-    return answer, float(torch.linalg.vector_norm(decoder).cpu())
+    return answer, diagnostics
 
 def find_layers(model):
     for obj in [getattr(getattr(model,"model",None),"layers",None),
