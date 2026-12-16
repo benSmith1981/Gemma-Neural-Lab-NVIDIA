@@ -107,28 +107,46 @@ def probe_features(tok, model, device, text, layer_index, sae, top_per_token=5):
                              "feature": int(feature_id), "activation": float(value)})
     return rows
 
-def steer_with_sae_feature(tok, model, device, prompt, layer_index, sae, feature_id, strength=1.0, max_new_tokens=100):
-    """Intervene on one SAE code, decode the change, and add it to the residual stream.
+def inspect_feature_on_prompt(tok, model, device, prompt, layer_index, sae, feature_id, max_length=256):
+    """Return the selected SAE feature activation at every input token."""
+    formatted = format_prompt(tok, prompt)
+    inputs = tok(formatted, return_tensors="pt", truncation=True, max_length=max_length).to(device)
+    sae = sae.to(device); sae.eval()
+    with torch.no_grad():
+        out = model(**inputs, output_hidden_states=True, use_cache=False, return_dict=True)
+        vectors = out.hidden_states[layer_index + 1][0].float()
+        _, sparse, _ = sae(vectors)
+    tokens = tok.convert_ids_to_tokens(inputs["input_ids"][0].detach().cpu().tolist())
+    fid = int(feature_id)
+    rows = []
+    for pos, token in enumerate(tokens):
+        value = float(sparse[pos, fid].detach().cpu())
+        top_values, top_ids = torch.topk(sparse[pos], min(5, sparse.shape[-1]))
+        rows.append({"position": pos, "token": str(token), "activation": value,
+                     "active": bool(value > 0), "top_features": [
+                         {"feature": int(i), "activation": float(v)}
+                         for v, i in zip(top_values.detach().cpu().tolist(), top_ids.detach().cpu().tolist())]})
+    return rows
 
-    strength is measured in units of the selected feature's mean positive
-    activation on the current layer output. Positive values amplify; negative
-    values suppress. The intervention is temporary and does not change weights.
+def steer_with_sae_feature(tok, model, device, prompt, layer_index, sae, feature_id, strength=1.0, max_new_tokens=100, scope="active_prompt_tokens"):
+    """Steer a feature at naturally active prompt positions or all prompt positions.
+
+    Strength is a multiplier of the feature's mean positive activation in the prompt.
+    Generated-token positions are never directly edited. This is a temporary intervention.
     """
     formatted = format_prompt(tok, prompt)
     inputs = tok(formatted, return_tensors="pt", truncation=True, max_length=256).to(device)
-    sae = sae.to(device)
-    sae.eval()
+    prompt_len = int(inputs["input_ids"].shape[1])
+    sae = sae.to(device); sae.eval()
     blocks = find_layers(model)
-    if layer_index < 0 or layer_index >= len(blocks):
-        raise ValueError("Layer index is outside the transformer.")
+    if layer_index < 0 or layer_index >= len(blocks): raise ValueError("Layer index is outside the transformer.")
     feature_id = int(feature_id)
-    if feature_id < 0 or feature_id >= sae.decoder.weight.shape[1]:
-        raise ValueError("Feature index is outside the SAE dictionary.")
+    if feature_id < 0 or feature_id >= sae.decoder.weight.shape[1]: raise ValueError("Feature index is outside the SAE dictionary.")
+    if scope not in ("active_prompt_tokens", "all_prompt_tokens"): raise ValueError("Unknown steering scope.")
     diagnostics = {}
     def hook(_module, _inputs, output):
         hidden = output[0] if isinstance(output, tuple) else output
-        original_dtype = hidden.dtype
-        x = hidden.float()
+        original_dtype = hidden.dtype; x = hidden.float()
         with torch.no_grad():
             pre = sae.encoder(x - sae.decoder.bias)
             positive = torch.relu(pre)
@@ -136,30 +154,42 @@ def steer_with_sae_feature(tok, model, device, prompt, layer_index, sae, feature
             sparse = torch.zeros_like(positive).scatter_(-1, indices, values)
             baseline_reconstruction = sae.decoder(sparse)
             before = sparse[..., feature_id]
-            reference = before[before > 0].mean() if torch.any(before > 0) else positive.mean().clamp_min(1e-4)
-            after = torch.clamp(before + float(strength) * reference, min=0.0)
-            changed_sparse = sparse.clone()
-            changed_sparse[..., feature_id] = after
-            edited_reconstruction = sae.decoder(changed_sparse)
-            delta = edited_reconstruction - baseline_reconstruction
+            prompt_before = before[:, :prompt_len]
+            active_mask = prompt_before > 0
+            if scope == "active_prompt_tokens":
+                mask = active_mask
+            else:
+                mask = torch.ones_like(active_mask, dtype=torch.bool)
+            positive_values = prompt_before[active_mask]
+            reference = positive_values.mean() if positive_values.numel() else prompt_before.new_tensor(0.0)
+            after = before.clone()
+            prompt_after = torch.clamp(prompt_before + float(strength) * reference, min=0.0)
+            prompt_after = torch.where(mask, prompt_after, prompt_before)
+            after[:, :prompt_len] = prompt_after
+            changed_sparse = sparse.clone(); changed_sparse[..., feature_id] = after
+            delta = sae.decoder(changed_sparse) - baseline_reconstruction
             changed = (x + delta).to(original_dtype)
+            applied = mask & (reference > 0)
+            applied_delta = delta[:, :prompt_len]
             diagnostics.update({
-                "feature": feature_id,
-                "mean_feature_activation_before": float(before.mean().cpu()),
-                "mean_feature_activation_after": float(after.mean().cpu()),
-                "mean_residual_delta_norm": float(torch.linalg.vector_norm(delta, dim=-1).mean().cpu()),
-                "active_token_fraction": float((before > 0).float().mean().cpu())
+                "feature": feature_id, "scope": scope, "strength": float(strength),
+                "prompt_token_count": prompt_len, "active_prompt_token_count": int(active_mask.sum().cpu()),
+                "intervened_prompt_token_count": int(applied.sum().cpu()),
+                "mean_feature_activation_before": float(prompt_before.mean().cpu()),
+                "mean_feature_activation_after": float(prompt_after.mean().cpu()),
+                "reference_activation": float(reference.cpu()),
+                "mean_residual_delta_norm": float(torch.linalg.vector_norm(applied_delta, dim=-1).mean().cpu()),
+                "max_residual_delta_norm": float(torch.linalg.vector_norm(applied_delta, dim=-1).max().cpu())
             })
         return (changed,) + output[1:] if isinstance(output, tuple) else changed
-    handle=blocks[layer_index].register_forward_hook(hook)
+    handle = blocks[layer_index].register_forward_hook(hook)
     try:
         with torch.no_grad():
-            generated=model.generate(**inputs,max_new_tokens=int(max_new_tokens),do_sample=False,use_cache=False)
-        answer=tok.decode(generated[0,inputs["input_ids"].shape[1]:],skip_special_tokens=True).strip()
+            generated = model.generate(**inputs, max_new_tokens=int(max_new_tokens), do_sample=False, use_cache=False)
+        answer = tok.decode(generated[0, prompt_len:], skip_special_tokens=True).strip()
     finally:
         handle.remove()
     return answer, diagnostics
-
 def find_layers(model):
     for obj in [getattr(getattr(model,"model",None),"layers",None),
                 getattr(getattr(getattr(model,"language_model",None),"model",None),"layers",None),
