@@ -33,7 +33,7 @@ static bool intervene_callback(ggml_tensor * t, bool ask, void * user_data) {
         if (s.dimension < 0 || s.dimension >= t->ne[0]) throw std::runtime_error("Intervention dimension is out of range.");
         if (t->ne[1] <= 0) throw std::runtime_error("Target tensor has no token positions.");
         const size_t type_size = ggml_type_size(t->type);
-        if (t->nb[0] != type_size || t->nb[1] < t->nb[0] * (size_t)t->ne[0])
+        if (t->nb[0] != type_size || t->nb[1] != t->nb[0] * (size_t)t->ne[0] || ggml_nbytes(t) != t->nb[1] * (size_t)t->ne[1])
             throw std::runtime_error("Unexpected tensor strides; refusing unsafe in-place edit.");
         if (t->type != GGML_TYPE_F32 && t->type != GGML_TYPE_F16 && t->type != GGML_TYPE_BF16)
             throw std::runtime_error("Unsupported activation type: " + std::string(ggml_type_name(t->type)));
