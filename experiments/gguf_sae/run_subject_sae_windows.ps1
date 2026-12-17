@@ -12,9 +12,19 @@ if(!(Test-Path $ModelPath)){throw "Local Ollama GGUF blob not found: $ModelPath"
 $llama=Join-Path $root "tools\llama.cpp"
 $src=Join-Path $llama "examples\eval-callback\eval-callback.cpp"
 if(!(Test-Path $src)){throw "llama.cpp build not found. Run run_capture_windows.ps1 once first."}
-Copy-Item (Join-Path $PSScriptRoot "capture_layer.cpp") $src -Force
-cmake --build (Join-Path $llama "build") --config Release --target llama-eval-callback --parallel
-if($LASTEXITCODE -ne 0){throw "Could not build local activation capture callback."}
+$captureSource=Join-Path $PSScriptRoot "capture_layer.cpp"
+Copy-Item $captureSource $src -Force
+# The same CMake target was previously built with the intervention callback.
+# Force a clean rebuild so an older executable cannot be reused.
+$sourceText=Get-Content $src -Raw
+if($sourceText -notmatch "GEMMA_SAE_OUTPUT_PREFIX" -or $sourceText -match "Set GEMMA_INT_LOGITS"){
+ throw "The eval-callback source is not the local activation-capture source. Refusing to run a stale executable."
+}
+Remove-Item (Join-Path $llama "build\bin\Release\llama-eval-callback.exe") -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $llama "build\bin\llama-eval-callback.exe") -Force -ErrorAction SilentlyContinue
+Remove-Item Env:\GEMMA_INT_LOGITS -ErrorAction SilentlyContinue
+cmake --build (Join-Path $llama "build") --config Release --target llama-eval-callback --clean-first --parallel
+if($LASTEXITCODE -ne 0){throw "Could not clean-build local activation capture callback."}
 $exeCandidates=@((Join-Path $llama "build\bin\Release\llama-eval-callback.exe"),(Join-Path $llama "build\bin\llama-eval-callback.exe"))
 $exe=$exeCandidates|Where-Object{Test-Path $_}|Select-Object -First 1
 if(!$exe){throw "llama-eval-callback.exe not found after build."}
