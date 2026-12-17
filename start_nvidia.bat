@@ -5,70 +5,75 @@ cd /d "%~dp0"
 echo.
 echo ==========================================
 echo   Gemma Neural Lab - NVIDIA Edition
-echo   First-time setup and launcher
+echo   Launcher
 echo ==========================================
 echo.
 
-where py >nul 2>nul
-if errorlevel 1 (
-  echo ERROR: Python Launcher was not found.
-  echo Install Python 3.11 from https://www.python.org/downloads/
-  echo During installation, enable the Python Launcher option.
-  pause
-  exit /b 1
-)
-
-py -3.11 --version >nul 2>nul
-if errorlevel 1 (
-  echo ERROR: Python 3.11 was not found.
-  echo Install Python 3.11 from https://www.python.org/downloads/
-  pause
-  exit /b 1
-)
-
 where ollama >nul 2>nul
 if errorlevel 1 (
-  echo ERROR: Ollama was not found.
-  echo Install Ollama from https://ollama.com/download
+  echo ERROR: Ollama was not found. Install it from https://ollama.com/download
   pause
   exit /b 1
 )
 
-if not exist ".venv\Scripts\python.exe" (
-  echo [1/5] Creating Python virtual environment...
-  py -3.11 -m venv .venv
-  if errorlevel 1 goto :error
+if exist ".venv\Scripts\python.exe" (
+  echo Existing project virtual environment found. Using it.
 ) else (
-  echo [1/5] Existing virtual environment found.
+  echo No project virtual environment found. Creating one...
+  where py >nul 2>nul
+  if not errorlevel 1 (
+    py -3.11 -m venv .venv >nul 2>nul
+    if errorlevel 1 py -m venv .venv
+  ) else (
+    where python >nul 2>nul
+    if errorlevel 1 (
+      echo ERROR: Python was not found. Install Python 3.10 or newer.
+      pause
+      exit /b 1
+    )
+    python -m venv .venv
+  )
+  if errorlevel 1 goto :error
 )
 
-echo [2/5] Activating virtual environment...
-call ".venv\Scripts\activate.bat"
+set "PYTHON=%CD%\.venv\Scripts\python.exe"
+if not exist "%PYTHON%" (
+  echo ERROR: Could not find the virtual environment Python executable.
+  goto :error
+)
+
+echo.
+echo Python version:
+"%PYTHON%" --version
 if errorlevel 1 goto :error
 
-echo [3/5] Updating pip...
-python -m pip install --upgrade pip
+echo.
+echo Checking pip...
+"%PYTHON%" -m pip --version
 if errorlevel 1 goto :error
 
-echo [4/5] Checking for CUDA-enabled PyTorch...
-python -c "import torch; raise SystemExit(0 if torch.cuda.is_available() else 1)" >nul 2>nul
+echo.
+echo Checking CUDA-enabled PyTorch...
+"%PYTHON%" -c "import torch; raise SystemExit(0 if torch.cuda.is_available() else 1)" >nul 2>nul
 if errorlevel 1 (
   echo Installing CUDA 12.8-enabled PyTorch. This may take several minutes...
-  python -m pip install --upgrade torch torchvision --index-url https://download.pytorch.org/whl/cu128
+  "%PYTHON%" -m pip install --upgrade torch torchvision --index-url https://download.pytorch.org/whl/cu128
   if errorlevel 1 goto :error
 ) else (
-  echo CUDA-enabled PyTorch is already available.
+  echo CUDA-enabled PyTorch is available.
 )
 
-echo Installing application requirements...
-python -m pip install -r requirements.txt
+echo.
+echo Installing/checking application requirements...
+"%PYTHON%" -m pip install -r requirements.txt
 if errorlevel 1 goto :error
 
+echo.
 echo Checking Ollama service...
 ollama list >nul 2>nul
 if errorlevel 1 (
   echo ERROR: Ollama is installed but its local service is not responding.
-  echo Start the Ollama application from the Windows Start menu, then run this file again.
+  echo Start Ollama from the Windows Start menu, then run this file again.
   pause
   exit /b 1
 )
@@ -85,14 +90,12 @@ if errorlevel 1 (
 echo.
 echo Checking NVIDIA GPU...
 nvidia-smi
-if errorlevel 1 (
-  echo WARNING: nvidia-smi did not run. Check your NVIDIA driver.
-)
+if errorlevel 1 echo WARNING: nvidia-smi did not run. Check your NVIDIA driver.
 
 echo.
 echo Starting Gemma Neural Lab at http://localhost:8501
 echo Keep this window open while using the lab.
-python -m streamlit run app.py
+"%PYTHON%" -m streamlit run app.py
 goto :end
 
 :error
