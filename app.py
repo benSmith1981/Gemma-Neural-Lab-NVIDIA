@@ -1347,7 +1347,7 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
     with c1: sae_layer=st.number_input('Transformer layer',min_value=0,max_value=25,value=12,step=1,key='sae_layer')
     with c2: sae_expansion=st.selectbox('Dictionary expansion',[2,4,8],index=1,key='sae_expansion')
     with c3: sae_k=st.selectbox('Top-K features per token',[8,16,32,64],index=2,key='sae_k')
-    with c4: sae_steps=st.select_slider('Training steps',[500,1000,2000,3000],value=1500,key='sae_steps')
+    with c4: sae_steps=st.select_slider('Training steps',[500,1000,1500,2000,3000],value=1500,key='sae_steps')
     sae_seed=st.number_input('Random seed',min_value=0,max_value=999999,value=17,step=1,key='sae_seed')
     st.caption('This varied starter corpus is only a starting point. For research, extend it to hundreds or thousands of varied prompts and reserve separate held-out positive and negative controls.')
     if st.button('🧠 Train SAE on captured Gemma activations',type='primary',key='sae_train'):
