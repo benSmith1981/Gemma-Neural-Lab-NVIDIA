@@ -15,7 +15,7 @@ def main():
     p.add_argument("--output",default="sae_runs/subject_dinosaurs/subject_sae.pt")
     a=p.parse_args()
     root=Path(a.root)
-    manifest=json.loads((root/"manifest.json").read_text(encoding="utf-8"))
+    manifest=json.loads((root/"manifest.json").read_text(encoding="utf-8-sig"))
     rows=[]; groups=[]
     hidden=None
     for item in manifest:
