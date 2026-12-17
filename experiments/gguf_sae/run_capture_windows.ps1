@@ -13,10 +13,24 @@ if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) { throw "Install CMa
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw "Git is required." }
 
 $llamaDir = Join-Path $repoRoot "tools\llama.cpp"
-if (-not (Test-Path (Join-Path $llamaDir ".git"))) {
+$gitDir = Join-Path $llamaDir ".git"
+if (Test-Path $gitDir) {
+    # The first clone may have downloaded objects but failed its Windows checkout
+    # because of MAX_PATH. Enable long paths in this clone and retry the checkout.
+    Write-Host "Existing llama.cpp clone found. Enabling Git long-path support and repairing checkout..."
+    git -C $llamaDir config core.longpaths true
+    if ($LASTEXITCODE -ne 0) { throw "Could not enable Git long-path support in tools\llama.cpp." }
+    git -C $llamaDir -c core.longpaths=true reset --hard HEAD
+    if ($LASTEXITCODE -ne 0) { throw "Could not repair the incomplete llama.cpp checkout. Remove tools\llama.cpp and rerun this script." }
+} else {
+    if (Test-Path $llamaDir) {
+        Write-Host "Removing incomplete llama.cpp download..."
+        Remove-Item -LiteralPath $llamaDir -Recurse -Force
+    }
     New-Item -ItemType Directory -Force -Path (Split-Path $llamaDir) | Out-Null
-    git clone https://github.com/ggml-org/llama.cpp.git $llamaDir
-    if ($LASTEXITCODE -ne 0) { throw "Could not clone llama.cpp." }
+    Write-Host "Cloning llama.cpp with Windows long-path support..."
+    git -c core.longpaths=true clone https://github.com/ggml-org/llama.cpp.git $llamaDir
+    if ($LASTEXITCODE -ne 0) { throw "Could not clone llama.cpp. Check Git long-path support and network access." }
 }
 $exampleDir = Join-Path $llamaDir "examples\eval-callback"
 $sourcePath = Join-Path $exampleDir "eval-callback.cpp"
