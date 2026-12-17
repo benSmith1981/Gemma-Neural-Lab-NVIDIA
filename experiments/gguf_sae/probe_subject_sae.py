@@ -25,6 +25,10 @@ def main():
     with open(a.prompts,encoding="utf-8") as f: groups=json.load(f)
     for name in ("positive","negative"):
         if not groups.get(name): raise ValueError(f"Add at least one {name} prompt.")
+    training_report=root/"sae_runs/subject_dinosaurs/subject_sae.json"
+    if not training_report.exists(): raise FileNotFoundError("SAE training report is missing; retrain the SAE first.")
+    trained_layer=int(json.loads(training_report.read_text(encoding="utf-8"))["layer"])
+    if trained_layer != a.layer: raise ValueError(f"The saved SAE was trained on layer {trained_layer}, but this probe selected layer {a.layer}. Select layer {trained_layer} or retrain the SAE at the new layer.")
     try: payload=torch.load(ckpt,map_location="cpu",weights_only=True)
     except TypeError: payload=torch.load(ckpt,map_location="cpu")
     metrics=payload["metrics"]; state=payload["sae_state_dict"]
