@@ -122,7 +122,7 @@ def restore_latest_sae_run():
         d_sae = int(saved['metrics']['d_sae'])
         k = int(saved.get('k', saved['metrics'].get('k', 32)))
         sae = sae_lab.TopKSAE(d_in, d_sae, k)
-        sae.load_state_dict(state)
+        sae.load_state_dict(state, strict=False)  # also accepts checkpoints created before activation_mean was added
         device = 'cuda' if str(saved.get('device', '')).startswith('cuda') and torch.cuda.is_available() else ('mps' if torch.backends.mps.is_available() else 'cpu')
         sae.to(device).eval()
         saved['activations'] = payload['activations']
