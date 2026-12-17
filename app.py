@@ -94,7 +94,9 @@ def persist_sae_run(data=None, sae=None, snapshot_name='latest'):
         'prompt_inspection': st.session_state.get('sae_prompt_inspection'),
         'result': st.session_state.get('sae_result'),
         'sweep_result': st.session_state.get('sae_sweep_result'),
-        'causal_validation': st.session_state.get('sae_causal_validation')
+        'causal_validation': st.session_state.get('sae_causal_validation'),
+        'ablation_result': st.session_state.get('sae_ablation_result'),
+        'selectivity_result': st.session_state.get('sae_selectivity_result')
     }
     with open(meta_path, 'w', encoding='utf-8') as handle:
         json.dump(metadata, handle, indent=2, default=lambda value: value.item() if hasattr(value, 'item') else str(value))
@@ -1337,14 +1339,14 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
         st.caption('Illustrative flow diagram; the numbers update to the configured dimensions when you train. It is not a plot of the learned feature values.')
     st.markdown('### 1 · Build a training dataset')
     sae_texts = st.text_area('Training examples — one prompt per line',
-        'The Golden Gate Bridge is in San Francisco.\nTourists photograph the Golden Gate Bridge.\nThe bridge spans the Golden Gate strait.\nBristol has the Clifton Suspension Bridge.\nThe fisherman sat on the bank of the river.\nThe customer deposited money at the bank.\nA dog chased a ball across the grass.\nThe aircraft flew above the coastline.',
+        "A river flows through a mountain valley.\nThe river deposits sediment along its banks.\nA river bank can become steep after erosion.\nThe customer opened a bank account.\nThe bank approved a mortgage application.\nA bat flew out of the cave at dusk.\nThe baseball player swung the bat.\nThe bird landed on a branch.\nThe software branch contains a new feature.\nThe bridge carries traffic across the river.\nEngineers inspect the bridge for structural damage.\nThe suspension bridge uses cables and towers.\nA pedestrian crossed the busy city street.\nThe city street was quiet early in the morning.\nA train travelled through the railway station.\nThe aircraft turned left during the flight.\nAn aircraft wing generates lift.\nThe pilot adjusted the plane's heading.\nA dog chased a ball across the grass.\nThe cat watched a bird through the window.\nThe chef prepared a vegetarian dinner.\nThe recipe uses lentils, tomatoes and spinach.\nThe student solved a difficult mathematics problem.\nThe teacher explained the computer science lesson.\nThe programmer debugged a Python function.\nThe program stores records in a database.\nThe database query selected matching customers.\nThe computer processor executes machine instructions.\nComputer memory stores data temporarily.\nThe operating system manages running processes.\nA network router forwards packets between networks.\nThe website displays information in a browser.\nThe gardener planted flowers beside the path.\nThe mountain trail climbed above the tree line.\nSnow covered the rocky mountain ridge.\nThe hiker followed a path through the forest.\nA storm brought heavy rain to the coastline.\nThe sea waves eroded the coastal cliffs.\nThe fisherman sat on the bank of the river.\nThe customer deposited money at the bank.\nThe word crane describes a construction machine.\nA crane stood beside the building site.\nThe crane bird walked through the wetland.\nThe light from the lamp filled the room.\nThe room was light enough to read.\nThe team discussed the project schedule.\nThe project manager identified delivery risks.\nThe scientist measured the temperature.\nThe experiment produced an unexpected result.\nThe museum displayed a collection of paintings.\nThe artist mixed blue and yellow paint.\nThe market sold fresh vegetables.\nThe train station was crowded with passengers.",
         height=170,key='sae_training_texts')
     c1,c2,c3,c4=st.columns(4)
     with c1: sae_layer=st.number_input('Transformer layer',min_value=0,max_value=25,value=12,step=1,key='sae_layer')
-    with c2: sae_expansion=st.selectbox('Dictionary expansion',[2,4],index=0,key='sae_expansion')
+    with c2: sae_expansion=st.selectbox('Dictionary expansion',[2,4,8],index=1,key='sae_expansion')
     with c3: sae_k=st.selectbox('Top-K features per token',[8,16,32,64],index=2,key='sae_k')
-    with c4: sae_steps=st.select_slider('Training steps',[100,250,500,1000],value=500,key='sae_steps')
-    st.caption('Start with a modest dataset and 500 steps. More varied text generally gives a more useful feature dictionary. On the Mac this may be slower than on the NVIDIA GPU.')
+    with c4: sae_steps=st.select_slider('Training steps',[500,1000,2000,3000],value=1500,key='sae_steps')
+    st.caption('This varied starter corpus is only a starting point. For research, extend it to hundreds or thousands of varied prompts and reserve separate held-out positive and negative controls.')
     if st.button('🧠 Train SAE on captured Gemma activations',type='primary',key='sae_train'):
         try:
             texts=[x.strip() for x in sae_texts.splitlines() if x.strip()]
@@ -1353,7 +1355,7 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
                 import sae_lab
                 tok,model,device=load_interpreter(hf_model,bool(os.getenv('HF_TOKEN')))
                 acts,labels,contexts=sae_lab.collect_activations(tok,model,device,texts,int(sae_layer),return_metadata=True)
-                sae,metrics=sae_lab.train_topk_sae(acts,expansion=int(sae_expansion),k=int(sae_k),steps=int(sae_steps),device=device)
+                sae,metrics=sae_lab.train_topk_sae(acts,expansion=int(sae_expansion),k=int(sae_k),steps=int(sae_steps),device=device,revive_every=100,dead_patience=3)
                 features,encoded=sae_lab.feature_summary(sae,acts,labels,contexts=contexts)
                 st.session_state['sae_model']=sae
                 st.session_state['sae_data']={'activations':acts,'labels':labels,'contexts':contexts,'features':features,'encoded':encoded,'metrics':metrics,'texts':texts,'layer':int(sae_layer),'device':str(device),'expansion':int(sae_expansion),'k':int(sae_k),'steps':int(sae_steps),'model_id':hf_model}
@@ -1371,6 +1373,8 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
         c.metric('Top-K active/token',metrics['k'])
         d.metric('Explained variance',f"{metrics['explained_variance']*100:.1f}%")
         st.caption(f"Feature usage: {metrics.get('active_features', 'n/a')} active · {metrics.get('dead_features', 'n/a')} dead · training device {metrics.get('training_device', data['device'])}")
+        st.caption(f"Mean-baseline R²: {metrics.get('mean_baseline_r2', metrics['explained_variance']):.4f} · zero-code baseline MSE: {metrics.get('zero_baseline_mse', metrics['variance']):.4f}")
+        if metrics.get('n_samples',0) < 2000: st.warning('Small training set: fewer than 2,000 token vectors. Treat features as exploratory, not stable semantic discoveries.')
         st.caption(f"Token-level reconstruction MSE: {metrics.get('mean_token_mse', metrics['mse']):.4f} · 95th percentile: {metrics.get('p95_token_mse', 0):.4f}")
         st.caption(f"Layer {data['layer']} · hidden width {metrics['d_in']} · feature density {metrics['feature_density']:.3f} · runtime device {data['device']}")
         hist=pd.DataFrame(metrics['history'])
@@ -1525,6 +1529,46 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
                 persist_sae_run(snapshot_name=archive_name)
                 st.success(f'Saved experiment as {archive_name}.pt and {archive_name}.json')
             st.download_button('Download FULL SAE experiment report (JSON)',json.dumps(report,indent=2,default=lambda value: value.item() if hasattr(value,'item') else str(value)),'sae_full_experiment_report.json','application/json',key='sae_download_full')
+
+    st.markdown('### 6 · Feature ablation and selectivity controls')
+    st.caption('Ablation sets the selected feature code to zero where it naturally activates. Activation and ablation results are causal evidence for influence, not proof of a human-readable concept.')
+    ablation_prompt=st.text_area('Ablation test prompt','Explain how a river bank changes through erosion.',height=65,key='sae_ablation_prompt')
+    if st.button('🧪 Run selected-feature ablation',key='sae_ablation'):
+        try:
+            import sae_lab
+            tok,model,device=load_interpreter(hf_model,bool(os.getenv('HF_TOKEN')))
+            base=generate_model_text(tok,model,device,ablation_prompt,max_new_tokens=120)
+            ablated,diag=sae_lab.steer_with_sae_feature(tok,model,device,ablation_prompt,data['layer'],st.session_state['sae_model'],int(chosen),0.0,120,'active_prompt_tokens',mode='ablate')
+            st.session_state['sae_ablation_result']={'prompt':ablation_prompt,'baseline':base,'ablated':ablated,'diagnostics':diag,'feature':int(chosen)}
+            persist_sae_run(snapshot_name='latest')
+        except Exception as e: st.error(f'Feature ablation failed: {type(e).__name__}: {e}')
+    ablation=st.session_state.get('sae_ablation_result')
+    if ablation and ablation.get('feature')==int(chosen):
+        left,right=st.columns(2)
+        with left: st.markdown('**Baseline**'); st.write(ablation['baseline'])
+        with right: st.markdown('**Feature ablated**'); st.write(ablation['ablated'])
+        st.json(ablation['diagnostics'])
+    st.markdown('#### Positive vs negative prompt-set probe')
+    st.write('Compare activation on prompts expected to contain a candidate pattern against matched prompts expected not to contain it. This measures association, not concept truth.')
+    positive_text=st.text_area('Positive prompts — one per line','The river bank was covered in wet soil.\nErosion changed the shape of the river bank.\nTrees grew along the edge of the river.',height=85,key='sae_positive_prompts')
+    negative_text=st.text_area('Negative-control prompts — one per line','The bank approved the loan application.\nShe deposited cash into her bank account.\nThe financial institution changed its interest rate.',height=85,key='sae_negative_prompts')
+    if st.button('📐 Measure feature selectivity',key='sae_selectivity'):
+        try:
+            import sae_lab
+            tok,model,device=load_interpreter(hf_model,bool(os.getenv('HF_TOKEN')))
+            groups={'positive':[x.strip() for x in positive_text.splitlines() if x.strip()],'negative_control':[x.strip() for x in negative_text.splitlines() if x.strip()]}
+            if not groups['positive'] or not groups['negative_control']: raise ValueError('Provide prompts in both groups.')
+            scores=sae_lab.evaluate_feature_sets(tok,model,device,st.session_state['sae_model'],data['layer'],int(chosen),groups)
+            p=next(x for x in scores if x['group']=='positive'); n=next(x for x in scores if x['group']=='negative_control')
+            st.session_state['sae_selectivity_result']={'feature':int(chosen),'scores':scores,'activation_gap':p['mean_activation']-n['mean_activation'],'prevalence_gap':p['active_fraction']-n['active_fraction']}
+            persist_sae_run(snapshot_name='latest')
+        except Exception as e: st.error(f'Selectivity test failed: {type(e).__name__}: {e}')
+    selectivity=st.session_state.get('sae_selectivity_result')
+    if selectivity and selectivity.get('feature')==int(chosen):
+        st.dataframe(pd.DataFrame(selectivity['scores'])[['group','mean_activation','active_fraction']].round(4),use_container_width=True,hide_index=True)
+        st.metric('Positive minus negative mean activation',f"{selectivity['activation_gap']:.4f}")
+        st.metric('Positive minus negative active-token fraction',f"{selectivity['prevalence_gap']:.4f}")
+        st.caption('A positive gap is preliminary selectivity evidence. Repeat with matched held-out prompt sets and multiple random seeds.')
 
 with guide_tab:
     st.subheader('What this lab actually measures')
