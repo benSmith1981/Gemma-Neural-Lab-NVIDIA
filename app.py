@@ -1577,18 +1577,39 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
 
 with subject_tab:
     st.subheader("Local subject SAE · Ollama Gemma 3 1B")
-    st.write("This experiment uses the GGUF model already downloaded by Ollama. It does not use the Hugging Face model field, a Hugging Face token, or a second model download.")
-    st.success("Local model path: Ollama GGUF → llama.cpp activation capture → CUDA Top-K SAE training → subject/control feature ranking.")
-    st.warning("This version performs local activation capture, SAE training and feature ranking. SAE decoder-vector intervention during generation is a separate next stage and is not yet implemented in this local workflow.")
-    st.markdown("### Train a dinosaur-selective SAE")
-    st.write("The starter corpus contains 12 dinosaur prompts and 12 unrelated control prompts. It captures layer 12 by default, excludes the first token position, trains the SAE, and ranks features by subject/control selectivity.")
-    local_layer = st.selectbox("Capture layer", [4, 8, 12, 16, 20], index=2, key="local_subject_layer")
+    st.write("Run the complete experiment directly from this NVIDIA dashboard. It reuses your Ollama GGUF, captures internal activations with llama.cpp, then trains and ranks a Top-K SAE on CUDA. No Hugging Face token or second model download is used.")
+    st.info("The capture and training stages are local. SAE decoder-vector intervention during generation is a subsequent feature; this run discovers and ranks candidate features.")
+    local_layer = st.selectbox("Transformer layer", [4, 8, 12, 16, 20], index=2, key="local_subject_layer")
     local_steps = st.select_slider("SAE training steps", [300, 500, 1000, 1500, 2000], value=1000, key="local_subject_steps")
-    st.code(f".\\experiments\\gguf_sae\\run_subject_sae_windows.ps1 -Layer {local_layer} -Steps {local_steps}", language="powershell")
-    st.markdown("### Run it")
-    st.write("Run the command above in PowerShell opened at the repository root. The script reuses your existing Ollama GGUF and the project .venv.")
-    st.write("Results are saved locally in sae_runs/subject_dinosaurs/subject_sae.json and subject_sae.pt.")
-    st.caption("The feature rankings are exploratory: they use the training prompts. Validate any candidate on a separate held-out prompt set before interpreting it.")
+    if st.button("🧬 Run local subject SAE experiment", type="primary", key="run_local_subject_sae"):
+        import subprocess
+        from pathlib import Path
+        repo_root = Path(__file__).resolve().parent
+        script = repo_root / "experiments" / "gguf_sae" / "run_subject_sae_windows.ps1"
+        command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Layer", str(local_layer), "-Steps", str(local_steps)]
+        output_area = st.empty()
+        log_lines = []
+        try:
+            with st.spinner("Capturing 24 prompts and training the SAE on your NVIDIA GPU…"):
+                process = subprocess.Popen(command, cwd=str(repo_root), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1)
+                for line in process.stdout:
+                    log_lines.append(line.rstrip())
+                    output_area.code("\n".join(log_lines[-35:]), language="text")
+                return_code = process.wait()
+            if return_code != 0:
+                st.error(f"Experiment stopped with exit code {return_code}. See the log above.")
+            else:
+                st.success("Local SAE training completed.")
+                report_path = repo_root / "sae_runs" / "subject_dinosaurs" / "subject_sae.json"
+                if report_path.exists():
+                    report = json.loads(report_path.read_text(encoding="utf-8"))
+                    st.metric("Activation vectors trained", f"{report['activation_vectors']:,}")
+                    st.dataframe(pd.DataFrame(report["ranked_features"][:20]).round(4), use_container_width=True, hide_index=True)
+                    st.caption("Candidate features are ranked using the training prompts. Confirm them with a separate held-out prompt set.")
+        except Exception as exc:
+            st.error(f"Could not run the local experiment: {type(exc).__name__}: {exc}")
+    st.caption("Results are stored locally in sae_runs/subject_dinosaurs/. You can rerun the experiment with a different layer or training duration.")
+
 with guide_tab:
     st.subheader('What this lab actually measures')
     st.markdown("""
