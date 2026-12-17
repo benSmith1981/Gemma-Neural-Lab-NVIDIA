@@ -1577,55 +1577,28 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
 
 with subject_tab:
     st.subheader("Concept Explorer · local Gemma 3 1B")
-    st.write("Enter a concept in plain English. The lab builds a small set of varied contexts, captures Gemma's actual hidden states through llama.cpp, and measures which learned SAE features respond.")
-    st.info("This is feature discovery, not mind-reading: a feature is a learned direction in activation space. We validate candidates by checking where they fire, and do not label a feature as 'Bristol' merely because it ranks highly once.")
-    concept = st.text_input("What concept do you want to investigate?", "Bristol", key="concept_explorer_term").strip()
-    local_layer = st.selectbox("Transformer layer", [4, 8, 12, 16, 20], index=2, key="local_subject_layer")
-    local_steps = st.select_slider("SAE training steps", [300, 500, 1000, 1500, 2000], value=1000, key="local_subject_steps")
-    st.caption("First, train a general-purpose SAE on varied language. You only need to do this once per layer; after that, investigate new concepts without retraining.")
-    if st.button("🧬 Build / refresh general SAE", type="primary", key="run_local_subject_sae"):
-        import subprocess
-        from pathlib import Path
-        repo_root = Path(__file__).resolve().parent
-        script = repo_root / "experiments" / "gguf_sae" / "run_subject_sae_windows.ps1"
-        command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Layer", str(local_layer), "-Steps", str(local_steps)]
-        output_area = st.empty()
-        log_lines = []
-        try:
-            with st.spinner("Building callback, capturing a diverse language corpus, then training the SAE…"):
-                process = subprocess.Popen(command, cwd=str(repo_root), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1)
-                for line in process.stdout:
-                    log_lines.append(line.rstrip())
-                    output_area.code("\n".join(log_lines[-35:]), language="text")
-                return_code = process.wait()
-            if return_code != 0:
-                st.error(f"Experiment stopped with exit code {return_code}. See the log above.")
-            else:
-                st.success("General SAE training completed. Investigate a concept below.")
-                st.session_state.pop("local_prompt_probe_result", None)
-        except Exception as exc:
-            st.error(f"Could not run the local experiment: {type(exc).__name__}: {exc}")
-
-    st.divider()
-    st.markdown("### Investigate this concept")
-    st.write("The same concept is placed in several different contexts. The control prompts cover unrelated topics, helping reveal which features respond specifically to the concept rather than simply to ordinary language.")
+    st.write("Enter one term. The lab reuses the saved layer-12 SAE, discovers the strongest associated features, and reports where they activate.")
+    concept = st.text_input("Concept or term", "Bristol", key="concept_explorer_term").strip()
+    st.caption("One button. First run trains and saves the general SAE; later runs reuse it. The current GGUF capture pipeline discovers features but does not yet perform SAE-feature interventions during text generation.")
     if st.button("🔍 Investigate concept", type="primary", key="run_local_prompt_probe", disabled=not concept):
         import subprocess
         from pathlib import Path
         repo_root = Path(__file__).resolve().parent
+        local_layer = 12
+        local_steps = 1000
         run_dir = repo_root / "sae_runs" / "general_concepts"
         run_dir.mkdir(parents=True, exist_ok=True)
         input_path = run_dir / "prompt_probe_input.json"
         output_path = run_dir / "prompt_probe.json"
         positive = [
-            f"{concept} is an important place, idea, or subject.",
-            f"Tell me about {concept} and what makes it distinctive.",
-            f"A person spent the afternoon learning about {concept}.",
-            f"The history and culture of {concept} are worth exploring.",
-            f"Someone travelled to {concept} and described the experience.",
-            f"What are the main things associated with {concept}?",
-            f"Explain {concept} to someone who has never encountered it before.",
-            f"The name {concept} appeared in the conversation several times."
+            f"Tell me about {concept}.",
+            f"What is distinctive about {concept}?",
+            f"Explain the history and importance of {concept}.",
+            f"Someone visited {concept}. Describe what they might encounter.",
+            f"What is commonly associated with {concept}?",
+            f"Write a short introduction to {concept}.",
+            f"Why might someone be interested in {concept}?",
+            f"Describe {concept} to someone unfamiliar with it."
         ]
         negative = [
             "A bicycle mechanic repaired the gears on a mountain bike.",
@@ -1638,8 +1611,8 @@ with subject_tab:
             "The goalkeeper caught the ball during the football match."
         ]
         input_path.write_text(json.dumps({"positive": positive, "negative": negative}, indent=2), encoding="utf-8")
-        script = repo_root / "experiments" / "gguf_sae" / "probe_subject_sae.py"
-        command = [str(repo_root / ".venv" / "Scripts" / "python.exe"), str(script),
+        probe_script = repo_root / "experiments" / "gguf_sae" / "probe_subject_sae.py"
+        command = [str(repo_root / ".venv" / "Scripts" / "python.exe"), str(probe_script),
                    "--root", str(repo_root), "--layer", str(local_layer),
                    "--prompts", str(input_path), "--output", str(output_path.relative_to(repo_root))]
         try:
@@ -1648,33 +1621,33 @@ with subject_tab:
                 training_script = repo_root / "experiments" / "gguf_sae" / "run_subject_sae_windows.ps1"
                 training_command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                                     str(training_script), "-Layer", str(local_layer), "-Steps", str(local_steps)]
-                with st.spinner("First run: building the local callback, capturing a general language corpus and training your SAE. This can take a while; future investigations reuse it."):
+                with st.spinner("First run: building the capture tool and training the SAE on your NVIDIA GPU. This is saved for future investigations."):
                     training = subprocess.run(training_command, cwd=str(repo_root), capture_output=True, text=True,
                                                encoding="utf-8", errors="replace", timeout=3600)
                 if training.returncode != 0:
-                    st.error("Automatic SAE setup failed. The build log is shown below.")
+                    st.error("SAE setup failed. Details:")
                     st.code((training.stdout + "\n" + training.stderr)[-16000:])
                     st.stop()
                 if not checkpoint.exists():
-                    st.error(f"Training finished but the expected checkpoint was not created: {checkpoint}")
+                    st.error(f"Training finished but the checkpoint was not created: {checkpoint}")
                     st.code(training.stdout[-8000:])
                     st.stop()
-            with st.spinner(f"Capturing contexts for '{concept}' and measuring SAE features on the NVIDIA GPU…"):
+            with st.spinner(f"Measuring feature activations for “{concept}” on the NVIDIA GPU…"):
                 result = subprocess.run(command, cwd=str(repo_root), capture_output=True, text=True,
                                          encoding="utf-8", errors="replace", timeout=900)
             if result.returncode != 0:
-                st.error("Concept investigation failed. The error is shown below.")
+                st.error("Concept investigation failed. Details:")
                 st.code((result.stdout + "\n" + result.stderr)[-12000:])
             elif output_path.exists():
                 report = json.loads(output_path.read_text(encoding="utf-8"))
                 report["concept"] = concept
                 st.session_state["local_prompt_probe_result"] = report
-                st.success(f"Investigation complete for {concept}.")
+                st.success(f"Investigation complete: {concept}")
             else:
                 st.error("The probe finished without creating its report.")
                 st.code(result.stdout[-8000:])
         except subprocess.TimeoutExpired as exc:
-            st.error("The local setup or concept capture timed out. Check the output below and try again.")
+            st.error("The local experiment timed out.")
             if exc.stdout or exc.stderr:
                 st.code(str(exc.stdout or "")[-12000:] + "\n" + str(exc.stderr or "")[-12000:])
         except Exception as exc:
@@ -1682,25 +1655,23 @@ with subject_tab:
 
     probe = st.session_state.get("local_prompt_probe_result")
     if probe:
-        st.markdown(f"### Candidate features for {probe.get('concept', 'this concept')}")
-        st.caption(f"Layer {probe['layer']} · {probe['positive_prompt_count']} concept contexts · {probe['negative_prompt_count']} control contexts · device: {probe['device']}")
+        st.markdown(f"### Features responding to {probe.get('concept', 'this term')}")
+        st.caption(f"Layer {probe['layer']} · {probe['positive_prompt_count']} term contexts · {probe['negative_prompt_count']} controls · device: {probe['device']}")
         rows = probe["ranked_features"]
-        table = pd.DataFrame([{k:v for k,v in row.items() if k != "top_prompt_examples"} for row in rows])
-        st.dataframe(table.round(4), use_container_width=True, hide_index=True)
-        st.caption("A large positive activation gap means a feature responded more strongly to the concept contexts than to the controls. It is a candidate, not proof of a human-readable concept.")
-        with st.expander("Inspect the actual prompts that activated each candidate", expanded=True):
-            for row in rows[:10]:
-                st.markdown(f"**Feature {row['feature']}** · activation gap {row['activation_gap']:.3f} · standardised gap {row['standardised_gap']:.2f}")
+        table = pd.DataFrame([{k:v for k,v in row.items() if k != "top_prompt_examples"} for row in rows[:15]])
+        st.dataframe(table.round(3), use_container_width=True, hide_index=True)
+        st.markdown("### Where the strongest features activated")
+        for row in rows[:5]:
+            with st.expander(f"Feature {row['feature']} · activation gap {row['activation_gap']:.2f}"):
                 for example in row["top_prompt_examples"]:
-                    st.write(f"{example['group']} · {example['mean_activation']:.3f} · {example['prompt']}")
-        st.markdown("### Feature activity by prompt")
-        st.dataframe(pd.DataFrame(probe["prompt_scores"]), use_container_width=True, hide_index=True)
-        st.download_button("Download concept investigation report", json.dumps(probe, indent=2),
+                    st.write(f"{example['group']} · {example['mean_activation']:.2f} · {example['prompt']}")
+        st.download_button("Download results", json.dumps(probe, indent=2),
                            "gemma_concept_investigation.json", "application/json", key="download_local_prompt_probe")
-        st.warning(probe["caveat"])
+        st.caption(probe["caveat"])
+        st.info("Next stage: connect these GGUF SAE features to autoregressive generation so the same feature can be strengthened or suppressed and the resulting answers compared. This is not yet implemented in this local GGUF pipeline.")
     else:
-        st.caption("Train the general SAE once, then enter a concept and investigate it. Existing dinosaur-specific checkpoints are kept separate.")
-    st.caption("Local captures, the general SAE checkpoint and concept reports are saved in sae_runs/general_concepts/. Token-level alignment and causal SAE-feature injection are the next research milestones.")
+        st.caption("Enter a term and click Investigate concept. The saved SAE is reused automatically.")
+    st.caption("Results and the reusable SAE checkpoint are saved locally in sae_runs/general_concepts/.")
 
 with guide_tab:
     st.subheader('What this lab actually measures')
