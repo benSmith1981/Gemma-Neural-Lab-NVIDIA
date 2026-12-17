@@ -1643,6 +1643,22 @@ with subject_tab:
                    "--root", str(repo_root), "--layer", str(local_layer),
                    "--prompts", str(input_path), "--output", str(output_path.relative_to(repo_root))]
         try:
+            checkpoint = run_dir / "subject_sae.pt"
+            if not checkpoint.exists():
+                training_script = repo_root / "experiments" / "gguf_sae" / "run_subject_sae_windows.ps1"
+                training_command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                                    str(training_script), "-Layer", str(local_layer), "-Steps", str(local_steps)]
+                with st.spinner("First run: building the local callback, capturing a general language corpus and training your SAE. This can take a while; future investigations reuse it."):
+                    training = subprocess.run(training_command, cwd=str(repo_root), capture_output=True, text=True,
+                                               encoding="utf-8", errors="replace", timeout=3600)
+                if training.returncode != 0:
+                    st.error("Automatic SAE setup failed. The build log is shown below.")
+                    st.code((training.stdout + "\n" + training.stderr)[-16000:])
+                    st.stop()
+                if not checkpoint.exists():
+                    st.error(f"Training finished but the expected checkpoint was not created: {checkpoint}")
+                    st.code(training.stdout[-8000:])
+                    st.stop()
             with st.spinner(f"Capturing contexts for '{concept}' and measuring SAE features on the NVIDIA GPU…"):
                 result = subprocess.run(command, cwd=str(repo_root), capture_output=True, text=True,
                                          encoding="utf-8", errors="replace", timeout=900)
@@ -1657,8 +1673,10 @@ with subject_tab:
             else:
                 st.error("The probe finished without creating its report.")
                 st.code(result.stdout[-8000:])
-        except subprocess.TimeoutExpired:
-            st.error("The concept investigation exceeded 15 minutes. Try again after checking that the local callback is working.")
+        except subprocess.TimeoutExpired as exc:
+            st.error("The local setup or concept capture timed out. Check the output below and try again.")
+            if exc.stdout or exc.stderr:
+                st.code(str(exc.stdout or "")[-12000:] + "\n" + str(exc.stderr or "")[-12000:])
         except Exception as exc:
             st.error(f"Could not run concept investigation: {type(exc).__name__}: {exc}")
 
