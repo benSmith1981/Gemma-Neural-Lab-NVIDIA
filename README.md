@@ -184,3 +184,23 @@ PCA and t-SNE are lossy projections; proximity in a 2D/3D projection is not proo
 - A changed answer shows that an intervention influenced that generation; it does not prove a feature is a clean concept or that the model has permanently changed.
 - Validate candidate features with held-out prompts, matched controls, multiple strengths (including negative strengths), and multiple training runs.
 - This compact Top-K SAE is experimental; it is not a reproduction of Anthropic's production-scale SAE training recipe.
+
+
+## Subject obsession experiment (SAE feature steering)
+
+The dashboard now includes a **🎯 Subject obsession experiment** tab. It provides a controlled workflow:
+
+1. Enter a target subject and balanced positive/control prompt examples.
+2. Capture real token-level hidden states at a selected layer.
+3. Train a Top-K SAE on both groups.
+4. Rank SAE features by subject-vs-control activation gap and standardised selectivity.
+5. Choose a candidate feature and steer it during generation.
+6. Run a multi-prompt test to see whether the model repeatedly introduces the target subject into unrelated answers.
+
+The continuous steering mode applies the selected SAE decoder direction on every forward pass, including generated tokens (the generation path uses full-sequence recomputation with KV caching disabled). This is different from modifying only the original prompt.
+
+### Important checkpoint distinction
+
+The web dashboard's SAE and subject-steering workflow uses the Hugging Face checkpoint selected in the sidebar (default `google/gemma-3-1b-it`). The separate llama.cpp callback experiments use the Ollama Q4_K_M GGUF blob. These are different model representations and runtimes: do not reuse feature IDs or assume the outlier coordinate 1038 is the same feature in both. Train and validate the SAE on the same checkpoint/runtime you intend to steer.
+
+A rise in subject mentions is only a crude proxy for obsession. Inspect answer quality, compare held-out subject and control prompts, and repeat with multiple seeds and layers. Strong steering can degrade coherence or cause repetitive output; start with low strengths. No model weights are permanently changed.
