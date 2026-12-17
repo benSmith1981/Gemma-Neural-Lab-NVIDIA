@@ -12,11 +12,11 @@ from sae_lab import train_topk_sae
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument("--root",default="sae_runs/subject_dinosaurs")
+    p.add_argument("--root",default="sae_runs/general_concepts")
     p.add_argument("--expansion",type=int,default=4)
     p.add_argument("--k",type=int,default=32)
     p.add_argument("--steps",type=int,default=1000)
-    p.add_argument("--output",default="sae_runs/subject_dinosaurs/subject_sae.pt")
+    p.add_argument("--output",default=None)
     a=p.parse_args()
     root=Path(a.root)
     manifest=json.loads((root/"manifest.json").read_text(encoding="utf-8-sig"))
@@ -58,7 +58,7 @@ def main():
              "activation_gap":float(sm[i]-cm[i]),"standardised_gap":float(d[i]),
              "subject_active_fraction":float(sp[i]),"control_active_fraction":float(cp[i]),
              "prevalence_gap":float(sp[i]-cp[i])} for i in order]
-    output=Path(a.output); output.parent.mkdir(parents=True,exist_ok=True)
+    output=Path(a.output) if a.output else root/"subject_sae.pt"; output.parent.mkdir(parents=True,exist_ok=True)
     torch.save({"sae_state_dict":{k:v.detach().cpu() for k,v in sae.state_dict().items()},
                 "metrics":metrics,"ranked_features":ranked,"training":vars(a)},output)
     report={"source":"local Ollama GGUF through llama.cpp callback","layer":manifest[0]["layer"],
