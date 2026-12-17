@@ -14,17 +14,17 @@ $src=Join-Path $llama "examples\eval-callback\eval-callback.cpp"
 if(!(Test-Path $src)){throw "llama.cpp build not found. Run run_capture_windows.ps1 once first."}
 $captureSource=Join-Path $PSScriptRoot "capture_layer.cpp"
 Copy-Item $captureSource $src -Force
-# The same CMake target was previously built with the intervention callback.
-# Force a clean rebuild so an older executable cannot be reused.
+# Copying the capture callback updates the source timestamp. CMake can then
+# rebuild only the changed target/dependencies; avoid --clean-first because
+# that recompiles the entire llama.cpp CUDA dependency tree on every run.
 $sourceText=Get-Content $src -Raw
 if($sourceText -notmatch "GEMMA_SAE_OUTPUT_PREFIX" -or $sourceText -match "Set GEMMA_INT_LOGITS"){
  throw "The eval-callback source is not the local activation-capture source. Refusing to run a stale executable."
 }
-Remove-Item (Join-Path $llama "build\bin\Release\llama-eval-callback.exe") -Force -ErrorAction SilentlyContinue
-Remove-Item (Join-Path $llama "build\bin\llama-eval-callback.exe") -Force -ErrorAction SilentlyContinue
 Remove-Item Env:\GEMMA_INT_LOGITS -ErrorAction SilentlyContinue
-cmake --build (Join-Path $llama "build") --config Release --target llama-eval-callback --clean-first --parallel
-if($LASTEXITCODE -ne 0){throw "Could not clean-build local activation capture callback."}
+Write-Host "BUILDING: llama.cpp activation-capture callback (incremental build)..."
+cmake --build (Join-Path $llama "build") --config Release --target llama-eval-callback --parallel
+if($LASTEXITCODE -ne 0){throw "Could not build local activation capture callback."}
 $exeCandidates=@((Join-Path $llama "build\bin\Release\llama-eval-callback.exe"),(Join-Path $llama "build\bin\llama-eval-callback.exe"))
 $exe=$exeCandidates|Where-Object{Test-Path $_}|Select-Object -First 1
 if(!$exe){throw "llama-eval-callback.exe not found after build."}
@@ -58,6 +58,7 @@ $control=@(
 "Explain how bridges distribute structural loads.",
 "What causes coastal erosion along a rocky shoreline?"
 )
+Write-Host "CAPTURE: starting 24 subject/control prompts..."
 $manifest=@()
 foreach($group in @(@{name="subject";prompts=$subject},@{name="control";prompts=$control})){
  $i=0
@@ -73,7 +74,7 @@ foreach($group in @(@{name="subject";prompts=$subject},@{name="control";prompts=
  }
 }
 $manifest|ConvertTo-Json -Depth 5|Set-Content (Join-Path $out "manifest.json") -Encoding UTF8
-Write-Host "Training local GGUF SAE on CUDA when available..."
+Write-Host "TRAINING: local GGUF SAE on CUDA when available..."
 & $python "experiments\gguf_sae\train_subject_sae.py" --root "sae_runs/subject_dinosaurs" --steps $Steps
 if($LASTEXITCODE -ne 0){throw "Local subject SAE training failed."}
 Write-Host "Finished. Results: $out\subject_sae.json"
