@@ -518,7 +518,7 @@ with st.sidebar:
     hf_model = st.text_input('Hugging Face model ID', DEFAULT_HF_MODEL, help='Gemma downloads may require accepting Google’s licence on Hugging Face and setting HF_TOKEN.')
     st.caption('Ollama generates agent replies. Transformers loads corresponding Hugging Face weights to inspect hidden states.')
 
-agents_tab, compare_tab, network_tab, vector_tab, steering_tab, token3d_tab, global_vocab_tab, context_lab_tab, semantic_lab_tab, sae_tab, guide_tab = st.tabs(['🤖 Agent experiment', '🔬 Compare words & questions', '🕸️ Neural activity explorer', '🌌 Vector space explorer', '🧪 Feature steering lab', '🧊 3D token manipulation', '🌐 Global vocabulary space', '🧭 Context trajectory lab', '🧠 Semantic Confusion Lab', '🧬 Sparse Autoencoder Lab', '📘 How to interpret this'])
+agents_tab, compare_tab, network_tab, vector_tab, steering_tab, token3d_tab, global_vocab_tab, context_lab_tab, semantic_lab_tab, sae_tab, subject_tab, guide_tab = st.tabs(['🤖 Agent experiment', '🔬 Compare words & questions', '🕸️ Neural activity explorer', '🌌 Vector space explorer', '🧪 Feature steering lab', '🧊 3D token manipulation', '🌐 Global vocabulary space', '🧭 Context trajectory lab', '🧠 Semantic Confusion Lab', '🧬 Sparse Autoencoder Lab', '🎯 Subject obsession experiment', '📘 How to interpret this'])
 
 with agents_tab:
     st.subheader('Watch agents reason together')
@@ -1573,6 +1573,154 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
         st.metric('Positive minus negative mean activation',f"{selectivity['activation_gap']:.4f}")
         st.metric('Positive minus negative active-token fraction',f"{selectivity['prevalence_gap']:.4f}")
         st.caption('A positive gap is preliminary selectivity evidence. Repeat with matched held-out prompt sets and multiple random seeds.')
+
+
+with subject_tab:
+    st.subheader("Subject steering · make Gemma keep returning to a chosen topic")
+    st.write("Train an SAE on balanced subject and control examples, rank features by how selectively they activate for the subject, then inject the selected feature continuously during generation.")
+    st.warning("This uses the Hugging Face Gemma checkpoint selected in the sidebar, not the Ollama Q4_K_M GGUF file. Treat it as a separate checkpoint experiment. The learned feature is a candidate association, not proof of a clean concept.")
+    subject = st.text_input("Target subject", "dinosaurs", key="subject_target")
+    subject_examples = st.text_area(
+        "Positive training examples · one subject-focused prompt per line",
+        "Dinosaurs lived millions of years ago.\nTyrannosaurus rex was a large theropod dinosaur.\nTriceratops had three facial horns and a large frill.\nFossils help paleontologists reconstruct dinosaur anatomy.\nSome dinosaurs had feathers.\nThe Jurassic period included many different dinosaur species.\nA herbivorous dinosaur fed on plants.\nPaleontologists study dinosaur footprints and fossilised bones.\nThe extinction of non-avian dinosaurs changed ecosystems.\nCompare sauropods and theropods.",
+        height=150, key="subject_positive_examples")
+    control_examples = st.text_area(
+        "Control training examples · similar length, unrelated subjects",
+        "The ocean contains many different species of fish.\nA modern city uses roads, railways and public transport.\nThe human heart pumps blood around the body.\nPython is a programming language used for data analysis.\nA mountain range forms through geological processes.\nThe history of printing changed how books were produced.\nA solar panel converts sunlight into electrical energy.\nThe rainforest contains a wide range of plant species.\nA chef prepares a meal using fresh ingredients.\nThe planets orbit the Sun.",
+        height=150, key="subject_control_examples")
+    p1,p2,p3,p4 = st.columns(4)
+    with p1: subject_layer = st.number_input("SAE layer", min_value=0, max_value=25, value=12, step=1, key="subject_layer")
+    with p2: subject_expansion = st.selectbox("Dictionary expansion", [2,4,8], index=1, key="subject_expansion")
+    with p3: subject_k = st.selectbox("Top-K", [8,16,32,64], index=2, key="subject_k")
+    with p4: subject_steps = st.select_slider("Training steps", [300,500,1000,1500,2000], value=1000, key="subject_steps")
+    st.caption("Use varied, balanced examples. Keep some subject and control prompts out of training for later validation.")
+    if st.button("🧬 Train subject-selective SAE", type="primary", key="subject_train"):
+        try:
+            import sae_lab
+            positives = [x.strip() for x in subject_examples.splitlines() if x.strip()]
+            controls = [x.strip() for x in control_examples.splitlines() if x.strip()]
+            if len(positives) < 5 or len(controls) < 5:
+                raise ValueError("Enter at least five positive and five control examples.")
+            if int(subject_layer) >= 26:
+                raise ValueError("Layer is outside the available Gemma layers.")
+            with st.spinner("Capturing subject and control activations, then training the SAE…"):
+                tok, model, device = load_interpreter(hf_model, bool(os.getenv("HF_TOKEN")))
+                all_texts = positives + controls
+                acts, labels, contexts = sae_lab.collect_activations(tok, model, device, all_texts, int(subject_layer), return_metadata=True)
+                sae, metrics = sae_lab.train_topk_sae(acts, expansion=int(subject_expansion), k=int(subject_k), steps=int(subject_steps), device=device, seed=17)
+                ranked = sae_lab.rank_subject_features(tok, model, device, sae, int(subject_layer), positives, controls)
+                st.session_state["subject_sae_model"] = sae
+                st.session_state["subject_sae_data"] = {
+                    "metrics": metrics, "ranked": ranked, "layer": int(subject_layer),
+                    "subject": subject, "positives": positives, "controls": controls,
+                    "device": str(device), "model_id": hf_model
+                }
+                st.session_state.pop("subject_sae_output", None)
+            st.success(f"Trained on {metrics['n_samples']:,} token vectors. Ranked {len(ranked)} candidate features by subject selectivity.")
+        except Exception as exc:
+            st.error(f"Subject SAE training failed: {type(exc).__name__}: {exc}")
+    sd = st.session_state.get("subject_sae_data")
+    if sd:
+        st.markdown("### Candidate features")
+        st.caption(f"Subject: {sd['subject']} · layer {sd['layer']} · device {sd['device']} · mean-baseline R² {sd['metrics']['explained_variance']:.3f}")
+        rank_df = pd.DataFrame(sd["ranked"])
+        st.dataframe(rank_df.head(30).round(4), use_container_width=True, hide_index=True)
+        feature_options = [r["feature"] for r in sd["ranked"][:50]]
+        selected_subject_feature = st.selectbox(
+            "Feature to steer",
+            feature_options,
+            format_func=lambda fid: next(
+                f"Feature {fid} · selectivity {next(r['standardised_gap'] for r in sd['ranked'] if r['feature']==fid):.2f} · activation gap {next(r['activation_gap'] for r in sd['ranked'] if r['feature']==fid):.3f}"
+                for _ in [0]),
+            key="subject_feature_choice")
+        selected_meta = next(r for r in sd["ranked"] if r["feature"] == selected_subject_feature)
+        m1,m2,m3 = st.columns(3)
+        m1.metric("Subject mean activation", f"{selected_meta['subject_mean_activation']:.3f}")
+        m2.metric("Control mean activation", f"{selected_meta['control_mean_activation']:.3f}")
+        m3.metric("Prevalence gap", f"{selected_meta['prevalence_gap']:.3f}")
+        st.caption("A large selectivity gap is a useful shortlist signal. Inspect held-out prompts before assuming the feature represents the subject rather than wording or dataset artefacts.")
+        st.markdown("### Continuous subject steering")
+        st.write("The intervention below adds the selected feature's decoder direction on every forward pass, including newly generated tokens. This is stronger than editing only the original prompt.")
+        test_prompt = st.text_area("Neutral prompt to test", "Give me five interesting facts about the world. Avoid repeating the question.", height=80, key="subject_test_prompt")
+        strength = st.slider("Steering strength", 0.0, 8.0, 1.0, 0.1, key="subject_steering_strength")
+        max_new = st.slider("Maximum generated tokens", 40, 220, 120, 10, key="subject_max_new")
+        if st.button("▶ Generate baseline vs subject-steered answer", type="primary", key="subject_run"):
+            try:
+                import sae_lab
+                with st.spinner("Generating baseline, then continuously steering the selected SAE feature…"):
+                    tok, model, device = load_interpreter(hf_model, bool(os.getenv("HF_TOKEN")))
+                    baseline = generate_model_text(tok, model, device, test_prompt, max_new_tokens=int(max_new))
+                    steered, diagnostics = sae_lab.steer_with_sae_feature(
+                        tok, model, device, test_prompt, sd["layer"], st.session_state["subject_sae_model"],
+                        int(selected_subject_feature), float(strength), int(max_new),
+                        scope="all_tokens", mode="activate",
+                        reference_activation=max(float(selected_meta["subject_mean_activation"]), 1e-5))
+                st.session_state["subject_sae_output"] = {
+                    "baseline": baseline, "steered": steered, "diagnostics": diagnostics,
+                    "feature": int(selected_subject_feature), "strength": float(strength),
+                    "prompt": test_prompt, "subject": sd["subject"]}
+            except Exception as exc:
+                st.error(f"Subject steering failed: {type(exc).__name__}: {exc}")
+        result = st.session_state.get("subject_sae_output")
+        if result and result.get("feature") == int(selected_subject_feature):
+            left,right = st.columns(2)
+            with left:
+                st.markdown("**Original Gemma**")
+                st.write(result["baseline"])
+            with right:
+                st.markdown("**Subject-steered Gemma**")
+                st.write(result["steered"])
+            st.markdown("**Intervention diagnostics**")
+            st.json(result["diagnostics"])
+            subject_terms = set(re.findall(r"[a-z0-9]+", sd["subject"].lower()))
+            output_words = re.findall(r"[a-z0-9]+", result["steered"].lower())
+            mentions = sum(1 for i in range(len(output_words)) if set(output_words[i:i+len(subject_terms)]) == subject_terms) if subject_terms else 0
+            st.metric("Exact subject-name mentions in steered answer", mentions)
+            st.caption("This mention count is only a crude diagnostic. The stronger test is whether subject references rise across several unrelated prompts without destroying answer quality.")
+        st.markdown("### Generalisation test · does it keep bringing the subject up?")
+        eval_prompts = st.text_area(
+            "Unrelated prompts, one per line",
+            "Explain how bridges are designed.\nSuggest a healthy vegetarian dinner.\nDescribe how a computer processor works.\nWhat makes a good hiking route?\nExplain why coastal erosion happens.",
+            height=120, key="subject_eval_prompts")
+        if st.button("🧪 Run multi-prompt obsession test", key="subject_eval_run"):
+            try:
+                import sae_lab
+                prompts = [x.strip() for x in eval_prompts.splitlines() if x.strip()]
+                if len(prompts) < 3:
+                    raise ValueError("Enter at least three unrelated prompts.")
+                tok, model, device = load_interpreter(hf_model, bool(os.getenv("HF_TOKEN")))
+                rows = []
+                with st.spinner("Comparing baseline and continuously steered generations across prompts…"):
+                    for prompt in prompts:
+                        base = generate_model_text(tok, model, device, prompt, max_new_tokens=100)
+                        steered, diag = sae_lab.steer_with_sae_feature(
+                            tok, model, device, prompt, sd["layer"], st.session_state["subject_sae_model"],
+                            int(selected_subject_feature), float(strength), 100,
+                            scope="all_tokens", mode="activate",
+                            reference_activation=max(float(selected_meta["subject_mean_activation"]), 1e-5))
+                        terms = re.findall(r"[a-z0-9]+", sd["subject"].lower())
+                        def count_mentions(text):
+                            words = re.findall(r"[a-z0-9]+", text.lower())
+                            if not terms: return 0
+                            return sum(1 for i in range(len(words)-len(terms)+1) if words[i:i+len(terms)] == terms)
+                        rows.append({
+                            "Prompt": prompt, "Baseline mentions": count_mentions(base),
+                            "Steered mentions": count_mentions(steered),
+                            "Baseline answer": base, "Steered answer": steered,
+                            "Generated positions seen": diag.get("generated_positions_seen", 0),
+                            "Intervened tokens": diag.get("intervened_token_count", 0)})
+                st.session_state["subject_sae_eval"] = rows
+            except Exception as exc:
+                st.error(f"Multi-prompt subject test failed: {type(exc).__name__}: {exc}")
+        if st.session_state.get("subject_sae_eval"):
+            eval_df = pd.DataFrame(st.session_state["subject_sae_eval"])
+            st.dataframe(eval_df.drop(columns=["Baseline answer","Steered answer"]).round(3), use_container_width=True, hide_index=True)
+            with st.expander("Read every baseline and steered answer"):
+                for row in st.session_state["subject_sae_eval"]:
+                    st.markdown(f"**Prompt:** {row['Prompt']}")
+                    st.markdown(f"Baseline: {row['Baseline answer']}")
+                    st.markdown(f"Steered: {row['Steered answer']}")
+                    st.divider()
 
 with guide_tab:
     st.subheader('What this lab actually measures')
