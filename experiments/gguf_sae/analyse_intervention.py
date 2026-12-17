@@ -40,10 +40,13 @@ for (prompt,layer),cases in sorted(groups.items()):
 if not rows: raise RuntimeError("No comparable logits found.")
 with (root/"intervention_metrics.csv").open("w",newline="",encoding="utf-8") as f:
     w=csv.DictWriter(f,fieldnames=list(rows[0].keys())); w.writeheader(); w.writerows(rows)
-print(f"Wrote {root / \"intervention_metrics.csv\"} ({len(rows)} comparisons)")
+print("Wrote {} ({} comparisons)".format(root / "intervention_metrics.csv", len(rows)))
 for layer in sorted({r["layer"] for r in rows}):
-    print(f"\\nLayer {layer}")
+    print("\\nLayer {}".format(layer))
     for case in sorted({r["condition"] for r in rows}):
         rr=[r for r in rows if r["layer"]==layer and r["condition"]==case]
         if rr:
-            print(f"  {case:18s} top-1 changes {sum(x[\"top1_changed\"] for x in rr)}/{len(rr)}; mean KL {np.mean([x[\"kl_baseline_to_intervention\"] for x in rr]):.6g}; RMSE {np.mean([x[\"logit_rmse\"] for x in rr]):.6g}")
+            flips=sum(x["top1_changed"] for x in rr)
+            mean_kl=float(np.mean([x["kl_baseline_to_intervention"] for x in rr]))
+            mean_rmse=float(np.mean([x["logit_rmse"] for x in rr]))
+            print("  {:18s} top-1 changes {}/{}; mean KL {:.6g}; RMSE {:.6g}".format(case,flips,len(rr),mean_kl,mean_rmse))
