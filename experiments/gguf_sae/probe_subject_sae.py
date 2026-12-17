@@ -24,7 +24,7 @@ def main():
     model=Path(os.path.expandvars(a.model))
     if not model.exists(): raise FileNotFoundError(f"Local Ollama GGUF blob not found: {model}")
     ckpt=root/"sae_runs/general_concepts/subject_sae.pt"
-    if not ckpt.exists(): raise FileNotFoundError("Train the subject SAE first; subject_sae.pt was not found.")
+    if not ckpt.exists(): raise FileNotFoundError(f"General-purpose SAE checkpoint not found: {ckpt}. In the app, click Build / refresh general SAE first, or use Investigate concept to trigger automatic training.")
     with open(a.prompts,encoding="utf-8") as f: groups=json.load(f)
     for name in ("positive","negative"):
         if not groups.get(name): raise ValueError(f"Add at least one {name} prompt.")
