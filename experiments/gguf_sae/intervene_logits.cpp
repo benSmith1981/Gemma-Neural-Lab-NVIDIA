@@ -39,7 +39,7 @@ static bool intervene_callback(ggml_tensor * t, bool ask, void * user_data) {
             throw std::runtime_error("Unsupported activation type: " + std::string(ggml_type_name(t->type)));
         std::vector<uint8_t> bytes(ggml_nbytes(t));
         ggml_backend_tensor_get(t, bytes.data(), 0, bytes.size());
-        if (s.token_position >= t->ne[1]) throw std::runtime_error("Selected token position is outside the captured sequence.");\n        const int64_t begin = s.token_position < 0 ? 0 : s.token_position;\n        const int64_t end = s.token_position < 0 ? t->ne[1] : s.token_position + 1;\n        for (int64_t token = begin; token < end; ++token) {
+        if (s.token_position >= t->ne[1]) throw std::runtime_error("Selected token position is outside the captured sequence.");\n        const int64_t begin = s.token_position == -1 ? 0 : (s.token_position == -2 ? t->ne[1] - 1 : s.token_position);\n        const int64_t end = s.token_position == -1 ? t->ne[1] : begin + 1;\n        for (int64_t token = begin; token < end; ++token) {
             const size_t off = (size_t)token * t->nb[1] + (size_t)s.dimension * t->nb[0];
             if (t->type == GGML_TYPE_F32) {
                 float v; std::memcpy(&v, bytes.data() + off, sizeof(v)); v *= s.scale;
