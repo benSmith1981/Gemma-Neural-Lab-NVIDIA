@@ -317,12 +317,12 @@ def steer_with_sae_feature(tok, model, device, prompt, layer_index, sae, feature
 
 
 def find_layers(model):
-    for obj in [getattr(getattr(getattr(model, "model", None), "layers", None), "__iter__", None),
-                getattr(getattr(getattr(model, "model", None), "layers", None), "__len__", None)]:
-        if obj is not None:
-            return model.model.layers
-    for obj in [getattr(getattr(getattr(model, "language_model", None), "model", None), "layers", None),
-                getattr(getattr(model, "language_model", None), "layers", None)]:
-        if obj is not None:
-            return obj
+    candidates = [
+        getattr(getattr(model, "model", None), "layers", None),
+        getattr(getattr(getattr(model, "language_model", None), "model", None), "layers", None),
+        getattr(getattr(model, "language_model", None), "layers", None),
+    ]
+    for layers in candidates:
+        if layers is not None:
+            return layers
     raise RuntimeError("Could not locate transformer blocks.")
