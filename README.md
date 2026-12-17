@@ -134,6 +134,25 @@ If CUDA is unavailable, check the NVIDIA driver and confirm that the CUDA-enable
 - **Hugging Face 401/403:** accept the Gemma licence and set a valid `HF_TOKEN` in the same PowerShell window before starting the app.
 - **Port 8501 already in use:** stop the other Streamlit process or start with `python -m streamlit run app.py --server.port 8502`.
 
+
+## Local Ollama GGUF activation capture and SAE experiment
+
+A separate experimental pipeline now targets the GGUF blob already stored by Ollama. It uses a llama.cpp evaluation callback to capture the internal `l_out-N` transformer-block output, then trains the existing TopK SAE implementation in PyTorch. This route does not require downloading another copy of the model from Hugging Face.
+
+For your Gemma 3 1B Q4_K_M checkpoint, the expected capture is layer 12, with 1,152 values per token. The output is a residual-stream block representation, not an attention map or final-normalized embedding.
+
+See [the GGUF SAE experiment guide](experiments/gguf_sae/README.md).
+
+From PowerShell at the repository root:
+
+```powershell
+.\experiments\gguf_sae\run_capture_windows.ps1
+```
+
+The first run clones llama.cpp into `tools/llama.cpp` and builds its eval-callback example with CUDA. It requires CMake, Visual Studio C++ build tools and a compatible CUDA Toolkit. You can change the layer and prompt with `-Layer` and `-Prompt`.
+
+The capture script and C++ callback are experimental and have not yet been compiled or run on every Windows configuration. Check the compiler and runtime output. Captured activations and SAE checkpoints stay local in `sae_runs/` and are not committed to GitHub. A single prompt is a smoke test only; meaningful feature discovery requires a diverse prompt corpus and held-out validation. Quantized GGUF activations should not be treated as identical to full-precision checkpoint activations.
+
 ## Scientific caveats
 
 PCA and t-SNE are lossy projections; proximity in a 2D/3D projection is not proof of a concept or meaning stored at that coordinate. Attention weights alone do not explain model reasoning. Steering results should be evaluated across multiple prompts and controls, not one example.
