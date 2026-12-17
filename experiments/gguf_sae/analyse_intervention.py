@@ -47,5 +47,5 @@ for layer in sorted({r["layer"] for r in rows}):
     for case in ("zero_1038","half_1038","zero_control"):
         rr=[r for r in rows if r["layer"]==layer and r["condition"]==case]
         if rr:
-            print(f"  {case:14s} top-1 flips {sum(x["top1_changed"] for x in rr)}/{len(rr)}; mean KL {np.mean([x["kl_baseline_to_intervention"] for x in rr]):.6g}; mean logit RMSE {np.mean([x["logit_rmse"] for x in rr]):.6g}")
+            flips=sum(x["top1_changed"] for x in rr)
 print("\nInterpretation: changes in next-token logits show a causal effect at the measured residual-stream point; they do not by themselves identify a semantic feature.")
