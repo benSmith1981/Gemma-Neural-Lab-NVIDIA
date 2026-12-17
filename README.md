@@ -1,6 +1,6 @@
 # Gemma Neural Lab — NVIDIA Edition
 
-A CUDA-enabled version of Gemma Neural Lab for NVIDIA GPU workstations. It retains the original research dashboard and selects CUDA automatically when a compatible NVIDIA GPU and CUDA-enabled PyTorch build are available.
+A CUDA-enabled version of Gemma Neural Lab for NVIDIA GPU workstations. It retains the research dashboard and selects CUDA automatically when a compatible NVIDIA GPU and CUDA-enabled PyTorch build are available.
 
 ## Included experiments
 
@@ -11,86 +11,138 @@ A CUDA-enabled version of Gemma Neural Lab for NVIDIA GPU workstations. It retai
 - 2D PCA comparisons of token hidden states.
 - 3D PCA/t-SNE maps of whole-text vectors from Ollama embeddings.
 - Cosine similarity matrices, vector inspection and CSV export.
-- Context trajectory and semantic steering experiments, including real residual-stream interventions.
+- Context trajectory and semantic steering experiments, including residual-stream interventions.
+- Sparse Autoencoder (SAE) feature training, inspection, ablation, selectivity and steering experiments.
 
 ## Requirements
 
 - Windows 10/11 or Linux.
-- NVIDIA GPU with a recent NVIDIA driver.
-- Python 3.10–3.12 recommended.
+- NVIDIA GPU with a recent NVIDIA driver (NVIDIA version recommended for CUDA acceleration).
+- Python 3.11 for the Windows launcher.
 - Ollama installed and running.
-- Hugging Face access to `google/gemma-3-1b-it` (accept the Gemma licence first).
+- Hugging Face access to `google/gemma-3-1b-it` for neural-inspection features. Accept Google's Gemma licence first.
 
-## Quick start — Windows
+## Windows setup — first time
 
-1. Install the latest NVIDIA driver.
-2. Install Ollama: https://ollama.com/download
-3. Install Python 3.10–3.12.
-4. Clone this repository.
-5. Run `start_nvidia.bat`.
-6. Open http://localhost:8501.
+You do **not** need to create the virtual environment manually. The Windows launcher does that for you.
 
-The launcher creates a virtual environment, installs CUDA-enabled PyTorch (CUDA 12.8 wheels), installs the app requirements and pulls `gemma3:1b` into Ollama.
+### 1. Install prerequisites
 
-If your driver/toolchain needs a different PyTorch wheel, install the appropriate build from https://pytorch.org/get-started/locally/ before launching.
+1. Install/update your NVIDIA driver.
+2. Install Python 3.11 from https://www.python.org/downloads/. Make sure the Python Launcher (`py`) is installed.
+3. Install Ollama from https://ollama.com/download.
+4. Start the Ollama application from the Windows Start menu and leave it running.
 
-## Quick start — Linux
+### 2. Clone the repository
 
-```bash
-chmod +x start_nvidia.sh
-./start_nvidia.sh
+Open PowerShell:
+
+```powershell
+cd $HOME\Documents\GitHub
+git clone https://github.com/benSmith1981/Gemma-Neural-Lab-NVIDIA.git
+cd Gemma-Neural-Lab-NVIDIA
 ```
 
-## Hugging Face access
+If you have already cloned the repository, just enter its folder:
 
-The neural-inspection tabs load the Hugging Face checkpoint separately from Ollama. Accept Google's Gemma licence on Hugging Face, then set your token:
+```powershell
+cd $HOME\Documents\GitHub\Gemma-Neural-Lab-NVIDIA
+```
 
-PowerShell:
+### 3. Run the setup and launcher
+
+```powershell
+.\start_nvidia.bat
+```
+
+The launcher automatically:
+
+1. Checks that Python 3.11 and Ollama are installed.
+2. Creates the local `.venv` virtual environment if it does not already exist.
+3. Activates the virtual environment.
+4. Updates pip.
+5. Checks for CUDA-enabled PyTorch and installs the CUDA 12.8 PyTorch wheels if needed.
+6. Installs the packages listed in `requirements.txt`.
+7. Checks that the Ollama service is running.
+8. Downloads `gemma3:1b` through Ollama if it is not already installed.
+9. Displays the NVIDIA GPU status and starts Streamlit.
+
+The first run can take several minutes because Python packages and model weights need to download. Keep the terminal window open while using the lab.
+
+Open the dashboard at:
+
+http://localhost:8501
+
+## Normal startup after the first setup
+
+Start Ollama from the Windows Start menu if it is not already running. Then open PowerShell:
+
+```powershell
+cd $HOME\Documents\GitHub\Gemma-Neural-Lab-NVIDIA
+git pull
+.\start_nvidia.bat
+```
+
+The launcher reuses the existing `.venv` and installed packages. It only installs CUDA-enabled PyTorch if a working CUDA PyTorch installation is not detected, and only pulls the Ollama model if it is missing.
+
+To stop the dashboard, press `Ctrl+C` in the terminal. You can then close the terminal.
+
+## Hugging Face access for neural inspection
+
+Ollama and Hugging Face Transformers are separate model-loading paths. Ollama provides local chat and embedding calls; Transformers separately loads `google/gemma-3-1b-it` for hidden states, attention and activation interventions.
+
+1. Sign in to Hugging Face.
+2. Visit https://huggingface.co/google/gemma-3-1b-it and accept Google's Gemma licence.
+3. Create a Hugging Face access token at https://huggingface.co/settings/tokens.
+4. Set the token in PowerShell before launching:
+
 ```powershell
 $env:HF_TOKEN="your_huggingface_token"
 .\start_nvidia.bat
 ```
 
-Linux:
-```bash
-export HF_TOKEN=your_huggingface_token
-./start_nvidia.sh
+You only need to set the environment variable again in a new PowerShell window unless you choose to save it persistently. Do not commit your token to GitHub.
+
+## Check the NVIDIA GPU and PyTorch
+
+In PowerShell:
+
+```powershell
+nvidia-smi
 ```
 
-## Device selection
+To check CUDA from the repository's virtual environment:
 
-The app automatically chooses CUDA, then Apple MPS, then CPU. To force a device:
+```powershell
+.\.venv\Scripts\python.exe -c "import torch; print('PyTorch:', torch.__version__); print('CUDA available:', torch.cuda.is_available()); print('GPU:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'Not detected')"
+```
 
-- PowerShell: `$env:TORCH_DEVICE="cuda"`
-- Linux: `export TORCH_DEVICE=cuda`
+The app automatically chooses CUDA when available. To explicitly request CUDA in the current PowerShell session:
 
-The app uses BF16 when the GPU supports it, otherwise FP16. CPU uses FP32.
+```powershell
+$env:TORCH_DEVICE="cuda"
+.\start_nvidia.bat
+```
 
-## Ollama and Transformers are separate
+If CUDA is unavailable, check the NVIDIA driver and confirm that the CUDA-enabled PyTorch build installed successfully.
 
-Ollama provides local chat and embedding endpoints. Hugging Face Transformers loads the model separately for token-level hidden states, attention and activation steering. Installing a model in Ollama does not automatically make its weights available to Transformers.
+## Troubleshooting
+
+- **Python 3.11 not found:** install Python 3.11 and ensure the Python Launcher is installed. Check with `py -3.11 --version`.
+- **Ollama service not responding:** start the Ollama application from the Windows Start menu, wait for it to load, then rerun `start_nvidia.bat`.
+- **CUDA unavailable:** run `nvidia-smi`, then run the PyTorch CUDA check above. The launcher installs CUDA 12.8 PyTorch wheels if CUDA is not detected.
+- **Hugging Face 401/403:** accept the Gemma licence and set a valid `HF_TOKEN` in the same PowerShell window before starting the app.
+- **Port 8501 already in use:** stop the other Streamlit process or start with `python -m streamlit run app.py --server.port 8502`.
 
 ## Scientific caveats
 
 PCA and t-SNE are lossy projections; proximity in a 2D/3D projection is not proof of a concept or meaning stored at that coordinate. Attention weights alone do not explain model reasoning. Steering results should be evaluated across multiple prompts and controls, not one example.
 
+### Interpreting SAE results
 
-## Sparse Autoencoder (SAE) Feature Lab
-
-The **🧬 Sparse Autoencoder Lab** tab adds an experimental Top-K sparse autoencoder workflow for the Hugging Face checkpoint `google/gemma-3-1b-it`.
-
-### What it does
-1. Captures real token-level residual-stream vectors from a selected transformer layer.
-2. Trains an overcomplete Top-K dictionary (default: 2× hidden width) using reconstruction loss and a sparse Top-K code.
-3. Displays training loss, reconstruction MSE / explained variance, feature activity, and the tokens that most strongly activate each learned feature.
-4. Runs a baseline generation and a temporary SAE decoder-direction intervention, then displays both answers and exports experiment metadata as JSON.
-
-### Interpreting the results
 - A feature is a learned direction in the SAE dictionary, not automatically a human-readable concept or a single biological-style neuron.
 - High-activation tokens are clues for interpreting a feature, not proof of its meaning.
 - Explained variance measures reconstruction quality, not semantic correctness.
 - A changed answer shows that an intervention influenced that generation; it does not prove a feature is a clean concept or that the model has permanently changed.
 - Validate candidate features with held-out prompts, matched controls, multiple strengths (including negative strengths), and multiple training runs.
-- The first implementation uses a compact Top-K SAE for experimentation; it is not a reproduction of Anthropic's production-scale SAE training recipe.
-
-The Mac version selects MPS when available and otherwise CPU. The NVIDIA version uses CUDA when available through the existing model loader.
+- This compact Top-K SAE is experimental; it is not a reproduction of Anthropic's production-scale SAE training recipe.
