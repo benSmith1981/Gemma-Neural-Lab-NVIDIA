@@ -134,6 +134,8 @@ def restore_latest_sae_run():
         st.session_state['sae_result'] = metadata.get('result')
         st.session_state['sae_sweep_result'] = metadata.get('sweep_result')
         st.session_state['sae_causal_validation'] = metadata.get('causal_validation')
+        st.session_state['sae_ablation_result'] = metadata.get('ablation_result')
+        st.session_state['sae_selectivity_result'] = metadata.get('selectivity_result')
         return True
     except Exception as exc:
         st.warning(f'Could not restore saved SAE run: {type(exc).__name__}: {exc}')
@@ -1346,6 +1348,7 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
     with c2: sae_expansion=st.selectbox('Dictionary expansion',[2,4,8],index=1,key='sae_expansion')
     with c3: sae_k=st.selectbox('Top-K features per token',[8,16,32,64],index=2,key='sae_k')
     with c4: sae_steps=st.select_slider('Training steps',[500,1000,2000,3000],value=1500,key='sae_steps')
+    sae_seed=st.number_input('Random seed',min_value=0,max_value=999999,value=17,step=1,key='sae_seed')
     st.caption('This varied starter corpus is only a starting point. For research, extend it to hundreds or thousands of varied prompts and reserve separate held-out positive and negative controls.')
     if st.button('🧠 Train SAE on captured Gemma activations',type='primary',key='sae_train'):
         try:
@@ -1355,10 +1358,10 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
                 import sae_lab
                 tok,model,device=load_interpreter(hf_model,bool(os.getenv('HF_TOKEN')))
                 acts,labels,contexts=sae_lab.collect_activations(tok,model,device,texts,int(sae_layer),return_metadata=True)
-                sae,metrics=sae_lab.train_topk_sae(acts,expansion=int(sae_expansion),k=int(sae_k),steps=int(sae_steps),device=device,revive_every=100,dead_patience=3)
+                sae,metrics=sae_lab.train_topk_sae(acts,expansion=int(sae_expansion),k=int(sae_k),steps=int(sae_steps),device=device,seed=int(sae_seed),revive_every=100,dead_patience=3)
                 features,encoded=sae_lab.feature_summary(sae,acts,labels,contexts=contexts)
                 st.session_state['sae_model']=sae
-                st.session_state['sae_data']={'activations':acts,'labels':labels,'contexts':contexts,'features':features,'encoded':encoded,'metrics':metrics,'texts':texts,'layer':int(sae_layer),'device':str(device),'expansion':int(sae_expansion),'k':int(sae_k),'steps':int(sae_steps),'model_id':hf_model}
+                st.session_state['sae_data']={'activations':acts,'labels':labels,'contexts':contexts,'features':features,'encoded':encoded,'metrics':metrics,'texts':texts,'layer':int(sae_layer),'device':str(device),'expansion':int(sae_expansion),'k':int(sae_k),'steps':int(sae_steps),'seed':int(sae_seed),'model_id':hf_model}
                 persist_sae_run(snapshot_name='latest')
             st.success('SAE training completed on real Gemma hidden-state vectors.')
         except Exception as e: st.error(f'SAE training failed: {type(e).__name__}: {e}')
@@ -1512,7 +1515,7 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
             if result.get('diagnostics'): st.json(result['diagnostics'])
             st.warning('Interpretation: a changed answer shows causal influence in this run, not a verified human-readable concept. If the feature has zero active prompt tokens, targeted steering correctly makes no change; use the activation table to choose a more suitable test prompt.')
             report = {
-                'report_version': 3,
+                'report_version': 4,
                 'created_at_utc': datetime.now(timezone.utc).isoformat(),
                 'model': {'model_id': data.get('model_id', hf_model), 'layer': data['layer'], 'device': data['device']},
                 'sae_config': {'expansion': data.get('expansion'), 'top_k': data.get('k'), 'training_steps': data.get('steps'), 'input_width': metrics.get('d_in'), 'feature_count': metrics.get('d_sae')},
@@ -1520,7 +1523,8 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
                 'feature_search': {'example_text': st.session_state.get('sae_probe_text', ''), 'token_feature_rows': st.session_state.get('sae_probe_rows', [])},
                 'held_out_inspection': st.session_state.get('sae_prompt_inspection'),
                 'intervention': result,
-                'strength_sweep': st.session_state.get('sae_sweep_result'), 'causal_validation': st.session_state.get('sae_causal_validation')
+                'strength_sweep': st.session_state.get('sae_sweep_result'), 'causal_validation': st.session_state.get('sae_causal_validation'),
+                'ablation': st.session_state.get('sae_ablation_result'), 'feature_selectivity': st.session_state.get('sae_selectivity_result')
             }
             st.caption(f"Saved locally in: {SAE_RUN_DIR} · latest checkpoint is updated automatically after each stage.")
             save_label = st.text_input('Name this saved experiment (optional archive)', value='', key='sae_save_label')
