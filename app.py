@@ -1576,12 +1576,14 @@ The visual pipeline below shows what is learned. It does **not** mean the app ha
 
 
 with subject_tab:
-    st.subheader("Local subject SAE · Gemma 3 1B")
-    st.write("Discover which learned SAE features respond to a concept, then compare those features across new prompts. Everything runs against your local Ollama GGUF; no Hugging Face download or token is needed.")
-    st.info("A feature number is not a built-in label. This experiment ranks features by how strongly they respond to your positive versus negative prompt sets, then shows the prompts that activated them most.")
+    st.subheader("Concept Explorer · local Gemma 3 1B")
+    st.write("Enter a concept in plain English. The lab builds a small set of varied contexts, captures Gemma's actual hidden states through llama.cpp, and measures which learned SAE features respond.")
+    st.info("This is feature discovery, not mind-reading: a feature is a learned direction in activation space. We validate candidates by checking where they fire, and do not label a feature as 'Bristol' merely because it ranks highly once.")
+    concept = st.text_input("What concept do you want to investigate?", "Bristol", key="concept_explorer_term").strip()
     local_layer = st.selectbox("Transformer layer", [4, 8, 12, 16, 20], index=2, key="local_subject_layer")
     local_steps = st.select_slider("SAE training steps", [300, 500, 1000, 1500, 2000], value=1000, key="local_subject_steps")
-    if st.button("🧬 Train / refresh local SAE", type="primary", key="run_local_subject_sae"):
+    st.caption("First, train a general-purpose SAE on varied language. You only need to do this once per layer; after that, investigate new concepts without retraining.")
+    if st.button("🧬 Build / refresh general SAE", type="primary", key="run_local_subject_sae"):
         import subprocess
         from pathlib import Path
         repo_root = Path(__file__).resolve().parent
@@ -1590,7 +1592,7 @@ with subject_tab:
         output_area = st.empty()
         log_lines = []
         try:
-            with st.spinner("Building callback, capturing 24 prompts, then training the SAE…"):
+            with st.spinner("Building callback, capturing a diverse language corpus, then training the SAE…"):
                 process = subprocess.Popen(command, cwd=str(repo_root), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", bufsize=1)
                 for line in process.stdout:
                     log_lines.append(line.rstrip())
@@ -1599,74 +1601,88 @@ with subject_tab:
             if return_code != 0:
                 st.error(f"Experiment stopped with exit code {return_code}. See the log above.")
             else:
-                st.success("SAE training completed. You can now probe new prompt sets below.")
+                st.success("General SAE training completed. Investigate a concept below.")
+                st.session_state.pop("local_prompt_probe_result", None)
         except Exception as exc:
             st.error(f"Could not run the local experiment: {type(exc).__name__}: {exc}")
 
     st.divider()
-    st.markdown("### 1 · Compare a concept across prompts")
-    st.write("Put examples that contain the meaning you want to investigate in the first box, and contrast examples in the second. For an ambiguous word such as **bank**, compare river meanings against financial meanings.")
-    positive_prompts = st.text_area("Concept / meaning A — one prompt per line",
-        "The fisherman sat on the bank of the river.\nThe river bank was muddy after the rain.\nTrees grew along the bank beside the stream.",
-        height=120, key="local_probe_positive")
-    negative_prompts = st.text_area("Contrast / meaning B — one prompt per line",
-        "The bank approved the mortgage application.\nShe deposited money into her bank account.\nThe financial institution changed its interest rates.",
-        height=120, key="local_probe_negative")
-    if st.button("🔬 Compare internal features across these prompts", type="primary", key="run_local_prompt_probe"):
+    st.markdown("### Investigate this concept")
+    st.write("The same concept is placed in several different contexts. The control prompts cover unrelated topics, helping reveal which features respond specifically to the concept rather than simply to ordinary language.")
+    if st.button("🔍 Investigate concept", type="primary", key="run_local_prompt_probe", disabled=not concept):
         import subprocess
         from pathlib import Path
         repo_root = Path(__file__).resolve().parent
-        run_dir = repo_root / "sae_runs" / "subject_dinosaurs"
+        run_dir = repo_root / "sae_runs" / "general_concepts"
         run_dir.mkdir(parents=True, exist_ok=True)
         input_path = run_dir / "prompt_probe_input.json"
         output_path = run_dir / "prompt_probe.json"
-        input_path.write_text(json.dumps({
-            "positive": [x.strip() for x in positive_prompts.splitlines() if x.strip()],
-            "negative": [x.strip() for x in negative_prompts.splitlines() if x.strip()]
-        }, indent=2), encoding="utf-8")
+        positive = [
+            f"{concept} is an important place, idea, or subject.",
+            f"Tell me about {concept} and what makes it distinctive.",
+            f"A person spent the afternoon learning about {concept}.",
+            f"The history and culture of {concept} are worth exploring.",
+            f"Someone travelled to {concept} and described the experience.",
+            f"What are the main things associated with {concept}?",
+            f"Explain {concept} to someone who has never encountered it before.",
+            f"The name {concept} appeared in the conversation several times."
+        ]
+        negative = [
+            "A bicycle mechanic repaired the gears on a mountain bike.",
+            "The chemical reaction produced heat inside the laboratory flask.",
+            "A violinist practised a difficult passage before the concert.",
+            "The farmer planted wheat in a field after the rain.",
+            "A software engineer debugged a sorting algorithm.",
+            "The recipe called for flour, water, yeast and salt.",
+            "A telescope revealed several distant stars in the night sky.",
+            "The goalkeeper caught the ball during the football match."
+        ]
+        input_path.write_text(json.dumps({"positive": positive, "negative": negative}, indent=2), encoding="utf-8")
         script = repo_root / "experiments" / "gguf_sae" / "probe_subject_sae.py"
         command = [str(repo_root / ".venv" / "Scripts" / "python.exe"), str(script),
                    "--root", str(repo_root), "--layer", str(local_layer),
                    "--prompts", str(input_path), "--output", str(output_path.relative_to(repo_root))]
         try:
-            with st.spinner("Capturing your prompts with llama.cpp and measuring SAE feature activations on the NVIDIA GPU…"):
+            with st.spinner(f"Capturing contexts for '{concept}' and measuring SAE features on the NVIDIA GPU…"):
                 result = subprocess.run(command, cwd=str(repo_root), capture_output=True, text=True,
                                          encoding="utf-8", errors="replace", timeout=900)
             if result.returncode != 0:
-                st.error("Prompt comparison failed. The error is shown below.")
+                st.error("Concept investigation failed. The error is shown below.")
                 st.code((result.stdout + "\n" + result.stderr)[-12000:])
             elif output_path.exists():
-                st.session_state["local_prompt_probe_result"] = json.loads(output_path.read_text(encoding="utf-8"))
-                st.success("Prompt comparison complete.")
+                report = json.loads(output_path.read_text(encoding="utf-8"))
+                report["concept"] = concept
+                st.session_state["local_prompt_probe_result"] = report
+                st.success(f"Investigation complete for {concept}.")
             else:
                 st.error("The probe finished without creating its report.")
                 st.code(result.stdout[-8000:])
         except subprocess.TimeoutExpired:
-            st.error("The prompt comparison exceeded 15 minutes. Try fewer prompts.")
+            st.error("The concept investigation exceeded 15 minutes. Try again after checking that the local callback is working.")
         except Exception as exc:
-            st.error(f"Could not run prompt comparison: {type(exc).__name__}: {exc}")
+            st.error(f"Could not run concept investigation: {type(exc).__name__}: {exc}")
 
     probe = st.session_state.get("local_prompt_probe_result")
     if probe:
-        st.markdown("### 2 · Features that distinguish the two meanings")
-        st.caption(f"Layer {probe['layer']} · {probe['positive_prompt_count']} prompts in A · {probe['negative_prompt_count']} prompts in B · device: {probe['device']}")
+        st.markdown(f"### Candidate features for {probe.get('concept', 'this concept')}")
+        st.caption(f"Layer {probe['layer']} · {probe['positive_prompt_count']} concept contexts · {probe['negative_prompt_count']} control contexts · device: {probe['device']}")
         rows = probe["ranked_features"]
         table = pd.DataFrame([{k:v for k,v in row.items() if k != "top_prompt_examples"} for row in rows])
         st.dataframe(table.round(4), use_container_width=True, hide_index=True)
-        st.caption("Positive activation gap means the feature was stronger in meaning A; negative values would indicate stronger response to meaning B. Active fraction shows how consistently it fired across token positions.")
-        with st.expander("See the prompts that most activated each feature", expanded=True):
+        st.caption("A large positive activation gap means a feature responded more strongly to the concept contexts than to the controls. It is a candidate, not proof of a human-readable concept.")
+        with st.expander("Inspect the actual prompts that activated each candidate", expanded=True):
             for row in rows[:10]:
-                st.markdown(f"**Feature {row['feature']}** · gap {row['activation_gap']:.3f}")
+                st.markdown(f"**Feature {row['feature']}** · activation gap {row['activation_gap']:.3f} · standardised gap {row['standardised_gap']:.2f}")
                 for example in row["top_prompt_examples"]:
                     st.write(f"{example['group']} · {example['mean_activation']:.3f} · {example['prompt']}")
-        st.markdown("### 3 · Most active features in each individual prompt")
+        st.markdown("### Feature activity by prompt")
         st.dataframe(pd.DataFrame(probe["prompt_scores"]), use_container_width=True, hide_index=True)
-        st.download_button("Download prompt comparison report", json.dumps(probe, indent=2),
-                           "gemma_prompt_feature_comparison.json", "application/json", key="download_local_prompt_probe")
+        st.download_button("Download concept investigation report", json.dumps(probe, indent=2),
+                           "gemma_concept_investigation.json", "application/json", key="download_local_prompt_probe")
         st.warning(probe["caveat"])
     else:
-        st.caption("Train the SAE once first. Then enter prompt groups above to compare new contexts without retraining.")
-    st.caption("Training outputs and probe reports are saved locally in sae_runs/subject_dinosaurs/. The prompt probe requires the trained subject_sae.pt checkpoint and the compiled llama-eval-callback.exe.")
+        st.caption("Train the general SAE once, then enter a concept and investigate it. Existing dinosaur-specific checkpoints are kept separate.")
+    st.caption("Local captures, the general SAE checkpoint and concept reports are saved in sae_runs/general_concepts/. Token-level alignment and causal SAE-feature injection are the next research milestones.")
 
 with guide_tab:
     st.subheader('What this lab actually measures')
