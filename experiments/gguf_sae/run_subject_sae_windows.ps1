@@ -99,6 +99,6 @@ foreach($group in @(@{name="subject";prompts=$subject},@{name="control";prompts=
 }
 $manifest|ConvertTo-Json -Depth 5|Set-Content (Join-Path $out "manifest.json") -Encoding UTF8
 Write-Host "TRAINING: local GGUF SAE on CUDA when available..."
-& $python "experiments\gguf_sae\train_subject_sae.py" --root "sae_runs/subject_dinosaurs" --steps $Steps
+& $python "experiments\gguf_sae\train_subject_sae.py" --root "sae_runs/general_concepts" --steps $Steps
 if($LASTEXITCODE -ne 0){throw "Local subject SAE training failed."}
 Write-Host "Finished. Results: $out\subject_sae.json"
