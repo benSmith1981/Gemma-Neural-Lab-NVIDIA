@@ -3,6 +3,14 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import sys
+
+# Add the repository root so the shared sae_lab.py module is importable
+# when this script is launched from its experiments/gguf_sae directory.
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
 import numpy as np
 import torch
 from sae_lab import train_topk_sae
