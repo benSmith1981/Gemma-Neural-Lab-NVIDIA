@@ -19,7 +19,7 @@ struct Intervention {
     int dimension = 1038;
     float scale = 0.0f;
     std::string logits_path;
-    int hits = 0;
+    int token_position = -1; // -1 means every token position; otherwise a zero-based position.\n    int hits = 0;
     std::string error;
 };
 
@@ -39,7 +39,7 @@ static bool intervene_callback(ggml_tensor * t, bool ask, void * user_data) {
             throw std::runtime_error("Unsupported activation type: " + std::string(ggml_type_name(t->type)));
         std::vector<uint8_t> bytes(ggml_nbytes(t));
         ggml_backend_tensor_get(t, bytes.data(), 0, bytes.size());
-        for (int64_t token = 0; token < t->ne[1]; ++token) {
+        if (s.token_position >= t->ne[1]) throw std::runtime_error("Selected token position is outside the captured sequence.");\n        const int64_t begin = s.token_position < 0 ? 0 : s.token_position;\n        const int64_t end = s.token_position < 0 ? t->ne[1] : s.token_position + 1;\n        for (int64_t token = begin; token < end; ++token) {
             const size_t off = (size_t)token * t->nb[1] + (size_t)s.dimension * t->nb[0];
             if (t->type == GGML_TYPE_F32) {
                 float v; std::memcpy(&v, bytes.data() + off, sizeof(v)); v *= s.scale;
@@ -66,7 +66,7 @@ int main(int argc, char ** argv) {
     Intervention s;
     if (const char * v = std::getenv("GEMMA_INT_LAYER")) s.layer = std::stoi(v);
     if (const char * v = std::getenv("GEMMA_INT_DIM")) s.dimension = std::stoi(v);
-    if (const char * v = std::getenv("GEMMA_INT_SCALE")) s.scale = std::stof(v);
+    if (const char * v = std::getenv("GEMMA_INT_SCALE")) s.scale = std::stof(v);\n    if (const char * v = std::getenv("GEMMA_INT_TOKEN")) s.token_position = std::stoi(v);
     if (const char * v = std::getenv("GEMMA_INT_LOGITS")) s.logits_path = v;
     if (s.logits_path.empty()) { std::cerr << "Set GEMMA_INT_LOGITS to an output CSV path.\n"; return 2; }
     common_params params; common_init();
@@ -79,7 +79,7 @@ int main(int argc, char ** argv) {
     const llama_vocab * vocab = llama_model_get_vocab(initialized->model());
     auto tokens = common_tokenize(ctx, params.prompt, llama_vocab_get_add_bos(vocab), true);
     if (tokens.empty()) { std::cerr << "Prompt produced no tokens.\n"; llama_backend_free(); return 1; }
-    const int status = llama_decode(ctx, llama_batch_get_one(tokens.data(), tokens.size()));
+    if (s.token_position >= 0 && s.token_position >= (int)tokens.size()) { std::cerr << "Selected token position exceeds prompt token count " << tokens.size() << ".\\n"; llama_backend_free(); return 6; }\n    const int status = llama_decode(ctx, llama_batch_get_one(tokens.data(), tokens.size()));
     if (status != 0) { std::cerr << "llama_decode failed: " << status << "\n"; llama_backend_free(); return 1; }
     if (!s.error.empty() || s.hits != 1) { std::cerr << "Expected exactly one intervention; observed " << s.hits << ". " << s.error << "\n"; llama_backend_free(); return 3; }
     const float * logits = llama_get_logits(ctx);
