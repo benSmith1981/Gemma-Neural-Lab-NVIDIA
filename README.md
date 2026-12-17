@@ -153,6 +153,25 @@ The first run clones llama.cpp into `tools/llama.cpp` and builds its eval-callba
 
 The capture script and C++ callback are experimental and have not yet been compiled or run on every Windows configuration. Check the compiler and runtime output. Captured activations and SAE checkpoints stay local in `sae_runs/` and are not committed to GitHub. A single prompt is a smoke test only; meaningful feature discovery requires a diverse prompt corpus and held-out validation. Quantized GGUF activations should not be treated as identical to full-precision checkpoint activations.
 
+
+## Local Ollama GGUF activation capture and SAE experiment
+
+A separate experimental pipeline targets the GGUF blob already stored by Ollama. It runs that checkpoint through a locally built llama.cpp evaluation callback to capture the internal l_out-N transformer-block output, then trains the existing TopK SAE implementation in PyTorch. This route does not require downloading another copy of the model from Hugging Face.
+
+For Gemma 3 1B Q4_K_M, the expected capture is layer 12 with 1,152 values per token. This is a residual-stream block representation, not an attention map or final-normalized embedding.
+
+See [the GGUF SAE experiment guide](experiments/gguf_sae/README.md).
+
+From PowerShell at the repository root:
+
+```powershell
+.\experiments\gguf_sae\run_capture_windows.ps1
+```
+
+The first run clones llama.cpp into tools/llama.cpp and builds its eval-callback example with CUDA. It requires CMake, Visual Studio C++ build tools and a compatible CUDA Toolkit. Change the layer and prompt with -Layer and -Prompt.
+
+The capture script and C++ callback are experimental and have not yet been compiled or run on the target Windows PC. Check compiler and runtime output. Captured activations and SAE checkpoints stay local in sae_runs/ and are not committed to GitHub. A single prompt is a smoke test only; meaningful feature discovery requires a diverse prompt corpus and held-out validation. Quantized GGUF activations should not be treated as identical to full-precision checkpoint activations.
+
 ## Scientific caveats
 
 PCA and t-SNE are lossy projections; proximity in a 2D/3D projection is not proof of a concept or meaning stored at that coordinate. Attention weights alone do not explain model reasoning. Steering results should be evaluated across multiple prompts and controls, not one example.
