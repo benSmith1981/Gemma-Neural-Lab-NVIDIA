@@ -28,35 +28,59 @@ if($LASTEXITCODE -ne 0){throw "Could not build local activation capture callback
 $exeCandidates=@((Join-Path $llama "build\bin\Release\llama-eval-callback.exe"),(Join-Path $llama "build\bin\llama-eval-callback.exe"))
 $exe=$exeCandidates|Where-Object{Test-Path $_}|Select-Object -First 1
 if(!$exe){throw "llama-eval-callback.exe not found after build."}
-$out=Join-Path $root "sae_runs\subject_dinosaurs"
+$out=Join-Path $root "sae_runs\general_concepts"
 New-Item -ItemType Directory -Force $out|Out-Null
 $subject=@(
-"Dinosaurs lived millions of years ago.",
-"Tyrannosaurus rex was a large theropod dinosaur.",
-"Triceratops had three facial horns and a large frill.",
-"Fossils help paleontologists reconstruct dinosaur anatomy.",
-"Some dinosaurs had feathers.",
-"The Jurassic period included many dinosaur species.",
-"A herbivorous dinosaur fed on plants.",
-"Paleontologists study dinosaur footprints and fossilised bones.",
-"The extinction of non-avian dinosaurs changed ecosystems.",
-"Compare sauropods and theropods.",
-"How did dinosaurs reproduce and care for their young?",
-"Which dinosaurs were adapted for flight or gliding?"
+"A historic city developed beside a major river.",
+"People travelled to a coastal town for a holiday.",
+"The local museum displayed paintings and archaeological objects.",
+"A university opened a new science and engineering building.",
+"A mountain village depends on tourism during the summer.",
+"A region is known for its music, food and architecture.",
+"The railway connected the town with nearby communities.",
+"A national park protects rare plants and wildlife.",
+"Scientists studied the effects of climate change.",
+"A software developer built a search engine using Python.",
+"The computer network connects devices across several buildings.",
+"An engineer designed a bridge across the estuary.",
+"The hospital introduced a new patient booking system.",
+"A football team prepared for an important cup match.",
+"A musician composed a piece for a string quartet.",
+"The local economy changed after a new factory opened.",
+"Historians examined documents from the nineteenth century.",
+"A family planned a walking holiday in the mountains.",
+"The library organised an exhibition about local history.",
+"Researchers investigated how people learn new languages.",
+"A chef prepared a traditional meal using seasonal ingredients.",
+"The council discussed improvements to public transport.",
+"An astronomer observed a distant galaxy through a telescope.",
+"Students created a database for a college project."
 )
 $control=@(
-"The ocean contains many different species of fish.",
-"A modern city uses roads, railways and public transport.",
-"The human heart pumps blood around the body.",
-"Python is a programming language used for data analysis.",
-"A mountain range forms through geological processes.",
-"The history of printing changed how books were produced.",
-"A solar panel converts sunlight into electrical energy.",
-"The rainforest contains a wide range of plant species.",
-"A chef prepares a meal using fresh ingredients.",
-"The planets orbit the Sun.",
-"Explain how bridges distribute structural loads.",
-"What causes coastal erosion along a rocky shoreline?"
+"A dog slept quietly beside the fireplace.",
+"The recipe required flour, yeast, water and salt.",
+"A violinist practised scales before the evening concert.",
+"The washing machine completed its cycle.",
+"A red kite circled above the open field.",
+"The mechanic replaced a worn bicycle chain.",
+"Several stars were visible after sunset.",
+"The goalkeeper caught the ball near the goal line.",
+"A cup of tea cooled on the kitchen table.",
+"The parcel arrived earlier than expected.",
+"The garden needed watering during the dry weather.",
+"A small boat moved slowly across the lake.",
+"The clock stopped working during the night.",
+"A child arranged colourful blocks on the floor.",
+"The printer ran out of paper halfway through the job.",
+"The cat watched a bird through the window.",
+"The train doors closed before departure.",
+"A baker decorated a chocolate cake.",
+"The phone battery needed to be recharged.",
+"The rain made the pavement slippery.",
+"A painter mixed blue and yellow paint.",
+"The shop closed its doors at the end of the day.",
+"A runner tied their shoelaces before the race.",
+"The kettle boiled while breakfast was prepared."
 )
 Write-Host "CAPTURE: starting 24 subject/control prompts..."
 $manifest=@()
