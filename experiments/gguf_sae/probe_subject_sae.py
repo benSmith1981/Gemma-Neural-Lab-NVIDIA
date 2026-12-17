@@ -15,7 +15,7 @@ def main():
     p.add_argument("--layer",type=int,default=12)
     p.add_argument("--model",default=os.path.expandvars(r"%USERPROFILE%\.ollama\models\blobs\sha256-7cd4618c1faf8b7233c6c906dac1694b6a47684b37b8895d470ac688520b9c01"))
     p.add_argument("--prompts",required=True,help="JSON file: {positive:[...], negative:[...]}")
-    p.add_argument("--output",default="sae_runs/subject_dinosaurs/prompt_probe.json")
+    p.add_argument("--output",default="sae_runs/general_concepts/prompt_probe.json")
     a=p.parse_args()
     root=Path(a.root).resolve()
     exe_candidates=[root/"tools/llama.cpp/build/bin/Release/llama-eval-callback.exe",root/"tools/llama.cpp/build/bin/llama-eval-callback.exe"]
@@ -23,12 +23,12 @@ def main():
     if exe is None: raise FileNotFoundError("llama-eval-callback.exe is missing. Run the local subject SAE experiment once to build it.")
     model=Path(os.path.expandvars(a.model))
     if not model.exists(): raise FileNotFoundError(f"Local Ollama GGUF blob not found: {model}")
-    ckpt=root/"sae_runs/subject_dinosaurs/subject_sae.pt"
+    ckpt=root/"sae_runs/general_concepts/subject_sae.pt"
     if not ckpt.exists(): raise FileNotFoundError("Train the subject SAE first; subject_sae.pt was not found.")
     with open(a.prompts,encoding="utf-8") as f: groups=json.load(f)
     for name in ("positive","negative"):
         if not groups.get(name): raise ValueError(f"Add at least one {name} prompt.")
-    training_report=root/"sae_runs/subject_dinosaurs/subject_sae.json"
+    training_report=root/"sae_runs/general_concepts/subject_sae.json"
     if not training_report.exists(): raise FileNotFoundError("SAE training report is missing; retrain the SAE first.")
     trained_layer=int(json.loads(training_report.read_text(encoding="utf-8"))["layer"])
     if trained_layer != a.layer: raise ValueError(f"The saved SAE was trained on layer {trained_layer}, but this probe selected layer {a.layer}. Select layer {trained_layer} or retrain the SAE at the new layer.")
