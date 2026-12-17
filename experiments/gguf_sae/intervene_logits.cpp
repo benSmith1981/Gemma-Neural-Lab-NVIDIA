@@ -83,7 +83,8 @@ int main(int argc, char ** argv) {
     const llama_vocab * vocab = llama_model_get_vocab(initialized->model());
     auto tokens = common_tokenize(ctx, params.prompt, llama_vocab_get_add_bos(vocab), true);
     if (tokens.empty()) { std::cerr << "Prompt produced no tokens.\n"; llama_backend_free(); return 1; }
-    if (s.token_position >= 0 && s.token_position >= (int)tokens.size()) { std::cerr << "Selected token position exceeds prompt token count " << tokens.size() << ".\\n"; llama_backend_free(); return 6; }\n    const int status = llama_decode(ctx, llama_batch_get_one(tokens.data(), tokens.size()));
+    if (s.token_position >= 0 && s.token_position >= (int)tokens.size()) { std::cerr << "Selected token position exceeds prompt token count " << tokens.size() << ".\\n"; llama_backend_free(); return 6; }
+    const int status = llama_decode(ctx, llama_batch_get_one(tokens.data(), tokens.size()));
     if (status != 0) { std::cerr << "llama_decode failed: " << status << "\n"; llama_backend_free(); return 1; }
     if (!s.error.empty() || s.hits != 1) { std::cerr << "Expected exactly one intervention; observed " << s.hits << ". " << s.error << "\n"; llama_backend_free(); return 3; }
     const float * logits = llama_get_logits(ctx);
