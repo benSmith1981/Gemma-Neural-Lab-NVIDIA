@@ -254,8 +254,9 @@ def evaluate_feature_sets(tok, model, device, sae, layer, feature_id, prompt_set
 
 
 def steer_with_sae_feature(tok, model, device, prompt, layer_index, sae, feature_id,
-                           strength=1.0, max_new_tokens=100, scope="active_prompt_tokens", mode="activate"):
-    """Activate a feature relative to its natural code, or ablate it at naturally active tokens."""
+                           strength=1.0, max_new_tokens=100, scope="active_prompt_tokens", mode="activate",
+                           reference_activation=None):
+    """Steer a learned SAE feature in prompt tokens or continuously across generated tokens."""
     if mode not in ("activate", "ablate"):
         raise ValueError("mode must be activate or ablate")
     formatted = format_prompt(tok, prompt)
@@ -268,12 +269,14 @@ def steer_with_sae_feature(tok, model, device, prompt, layer_index, sae, feature
     feature_id = int(feature_id)
     if feature_id < 0 or feature_id >= sae.decoder.weight.shape[1]:
         raise ValueError("Feature index is outside the SAE dictionary.")
-    if scope not in ("active_prompt_tokens", "all_prompt_tokens"):
+    if scope not in ("active_prompt_tokens", "all_prompt_tokens", "all_tokens"):
         raise ValueError("Unknown steering scope.")
     diagnostics = {}
+
     def hook(_module, _inputs, output):
         hidden = output[0] if isinstance(output, tuple) else output
-        dtype = hidden.dtype; x = hidden.float()
+        dtype = hidden.dtype
+        x = hidden.float()
         with torch.no_grad():
             codes, _ = sae.encode(x)
             recon = sae.decode(codes)
@@ -282,30 +285,47 @@ def steer_with_sae_feature(tok, model, device, prompt, layer_index, sae, feature
             ids = inputs["input_ids"][0].detach().cpu().tolist()
             special = set(getattr(tok, "all_special_ids", []) or [])
             ordinary = torch.tensor([[i not in special for i in ids]], device=x.device, dtype=torch.bool)
-            active = (prompt_before > 0) & ordinary
-            mask = active if scope == "active_prompt_tokens" else ordinary
-            positive = prompt_before[active]
-            reference = positive.mean() if positive.numel() else prompt_before.new_tensor(0.)
-            after_prompt = prompt_before.clone()
-            if mode == "activate":
-                after_prompt = torch.where(mask, torch.clamp(prompt_before + float(strength) * reference, min=0), prompt_before)
+            active_prompt = (prompt_before > 0) & ordinary
+            natural = prompt_before[active_prompt]
+            if reference_activation is not None:
+                reference = before.new_tensor(float(reference_activation))
             else:
-                after_prompt = torch.where(mask, torch.zeros_like(prompt_before), prompt_before)
-            after = before.clone(); after[:, :prompt_len] = after_prompt
-            changed_codes = codes.clone(); changed_codes[..., feature_id] = after
+                reference = natural.mean() if natural.numel() else before[before > 0].mean() if (before > 0).any() else before.new_tensor(0.)
+            if scope == "active_prompt_tokens":
+                mask = torch.zeros_like(before, dtype=torch.bool)
+                mask[:, :prompt_len] = active_prompt
+            elif scope == "all_prompt_tokens":
+                mask = torch.zeros_like(before, dtype=torch.bool)
+                mask[:, :prompt_len] = ordinary
+            else:
+                # This is the key distinction for persistent topic steering:
+                # every generated token is also modified on each forward pass.
+                mask = torch.ones_like(before, dtype=torch.bool)
+            if mode == "activate":
+                after = torch.where(mask, torch.clamp(before + float(strength) * reference, min=0), before)
+            else:
+                after = torch.where(mask & (before > 0), torch.zeros_like(before), before)
+            changed_codes = codes.clone()
+            changed_codes[..., feature_id] = after
             delta = sae.decode(changed_codes) - recon
-            applied = mask if mode == "activate" else active
-            norms = torch.linalg.vector_norm(delta[:, :prompt_len], dim=-1)[applied]
-            diagnostics.update({"feature": feature_id, "mode": mode, "scope": scope, "strength": float(strength),
-                "prompt_token_count": prompt_len, "active_prompt_token_count": int(active.sum().cpu()),
-                "intervened_prompt_token_count": int(applied.sum().cpu()),
-                "special_tokens_excluded": int((~ordinary).sum().cpu()),
-                "mean_feature_activation_before": float(prompt_before.mean().cpu()),
-                "mean_feature_activation_after": float(after_prompt.mean().cpu()),
+            applied = mask if mode == "activate" else (mask & (before > 0))
+            norms = torch.linalg.vector_norm(delta, dim=-1)[applied]
+            diagnostics.update({
+                "feature": feature_id, "mode": mode, "scope": scope, "strength": float(strength),
+                "prompt_token_count": prompt_len,
+                "active_prompt_token_count": int(active_prompt.sum().cpu()),
+                "intervened_token_count": int(applied.sum().cpu()),
+                "generated_positions_seen": max(0, int(hidden.shape[1]) - prompt_len),
                 "reference_activation": float(reference.cpu()),
+                "mean_feature_activation_before": float(prompt_before.mean().cpu()),
+                "mean_feature_activation_after": float(after[:, :prompt_len].mean().cpu()),
                 "mean_residual_delta_norm": float(norms.mean().cpu()) if norms.numel() else 0.,
-                "max_residual_delta_norm": float(norms.max().cpu()) if norms.numel() else 0.})
-            return (x.add(delta).to(dtype),) + output[1:] if isinstance(output, tuple) else x.add(delta).to(dtype)
+                "max_residual_delta_norm": float(norms.max().cpu()) if norms.numel() else 0.
+            })
+            changed = x + delta
+            changed = changed.to(dtype)
+            return (changed,) + output[1:] if isinstance(output, tuple) else changed
+
     handle = blocks[layer_index].register_forward_hook(hook)
     try:
         with torch.no_grad():
@@ -326,3 +346,52 @@ def find_layers(model):
         if layers is not None:
             return layers
     raise RuntimeError("Could not locate transformer blocks.")
+
+
+def rank_subject_features(tok, model, device, sae, layer, subject_prompts, control_prompts, max_length=192):
+    """Rank SAE features by held-out subject-vs-control prompt selectivity."""
+    import torch
+
+    def group_stats(prompts):
+        per_prompt = []
+        special = set(getattr(tok, "all_special_ids", []) or [])
+        for prompt in prompts:
+            encoded = tok(prompt, return_tensors="pt", truncation=True, max_length=max_length,
+                          add_special_tokens=False).to(device)
+            with torch.no_grad():
+                out = model(**encoded, output_hidden_states=True, use_cache=False, return_dict=True)
+                codes, _ = sae.to(device).encode(out.hidden_states[layer + 1][0].float())
+            ids = encoded["input_ids"][0].detach().cpu().tolist()
+            ordinary = torch.tensor([int(t) not in special for t in ids], device=codes.device)
+            selected = codes[ordinary]
+            if selected.numel() == 0:
+                continue
+            per_prompt.append({
+                "mean": selected.mean(0).detach().cpu(),
+                "prevalence": (selected > 0).float().mean(0).detach().cpu()
+            })
+        if not per_prompt:
+            raise ValueError("No ordinary tokens were available in one of the prompt groups.")
+        return (torch.stack([x["mean"] for x in per_prompt]).mean(0),
+                torch.stack([x["prevalence"] for x in per_prompt]).mean(0),
+                torch.stack([x["mean"] for x in per_prompt]))
+
+    subject_mean, subject_prev, subject_each = group_stats(subject_prompts)
+    control_mean, control_prev, control_each = group_stats(control_prompts)
+    pooled_std = torch.sqrt((subject_each.var(0, unbiased=False) + control_each.var(0, unbiased=False)) / 2).clamp_min(1e-6)
+    gap = subject_mean - control_mean
+    d = gap / pooled_std
+    order = torch.argsort(d, descending=True)
+    rows = []
+    for fid in order[:min(100, len(order))].tolist():
+        rows.append({
+            "feature": int(fid),
+            "subject_mean_activation": float(subject_mean[fid]),
+            "control_mean_activation": float(control_mean[fid]),
+            "activation_gap": float(gap[fid]),
+            "standardised_gap": float(d[fid]),
+            "subject_active_fraction": float(subject_prev[fid]),
+            "control_active_fraction": float(control_prev[fid]),
+            "prevalence_gap": float(subject_prev[fid] - control_prev[fid])
+        })
+    return rows
